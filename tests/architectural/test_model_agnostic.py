@@ -57,15 +57,14 @@ _ALLOWED_FILES: frozenset[str] = frozenset(
     {
         "samantha_server/config.py",
         "samantha_server/llm/config.py",
-        # chat_template_config.py holds model-family substrings used to look
-        # up per-model chat-template kwargs (e.g., Qwen3.5/3.6 →
-        # `enable_thinking=False`). Bare family stems like "Qwen3.5-27B"
-        # don't match the regex patterns above, so the file passes the
-        # scan by accident today — but the file's purpose IS per-model
-        # config, so making the allowlist entry explicit documents the
-        # design intent and protects against future regex tightening.
-        # review #2.
-        "samantha_server/llm/chat_template_config.py",
+        # model_profiles.py holds the exact served model ids that key the
+        # per-model profile registry (chat-template kwargs, max_tokens).
+        # Bare ids like "Qwen3.5-35B-A3B-4bit" don't match the regex
+        # patterns above, so the file passes the scan by accident today —
+        # but the file's purpose IS per-model config, so making the
+        # allowlist entry explicit documents the design intent and
+        # protects against future regex tightening.
+        "samantha_server/llm/model_profiles.py",
     }
 )
 

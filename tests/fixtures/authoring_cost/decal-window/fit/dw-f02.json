@@ -1,0 +1,19 @@
+{
+  "fixture_id": "DW-F02",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWF02, Synthetic",
+    "age": 56,
+    "sex": "F",
+    "specimen_type": "excision",
+    "anatomic_site": "left axillary lymph node",
+    "fixative": "formalin",
+    "fixation_time_hours": 12.0,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "rush",
+    "billing_info_present": true,
+    "decalcified": true
+  }
+}

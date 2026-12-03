@@ -62,6 +62,7 @@ in the original spec but intentionally omitted for POC scope — see the
 | `brushing` | Brush cytology |
 | `washing` | Washing cytology |
 | `swab` | Swab specimen |
+| `frozen_section` | Intraoperative frozen section (unacceptable specimen type) |
 
 ### `anatomic_site`
 

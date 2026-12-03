@@ -30,7 +30,8 @@ dmypy.json
 
 # Environments
 .env
-.env.local
+.env.*
+!.env.example
 .envrc
 .venv/
 venv/
@@ -90,3 +91,9 @@ Thumbs.db
 
 # Claude Code session state (per-session lock files)
 .claude/scheduled_tasks.lock
+
+# ppt file
+docs/presentation/Samantha_CONVEX_2026.pptx
+
+# office intermediate files
+~$*

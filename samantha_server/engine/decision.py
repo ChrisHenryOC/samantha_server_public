@@ -51,16 +51,34 @@ class QueryTrace(BaseModel, frozen=True):
     parse succeeded (JSON mode), or sha256 hex of raw response text when
     parse failed or in free_text mode.
 
-    parsed_order_ids: order IDs extracted from the structured JSON response.
-    None when SAMANTHA_LLM_OUTPUT_MODE=free_text or when parse_failure is set.
+    parsed_order_ids: order IDs from the structured JSON response. On the
+    operation path they are executor output, not model output, except
+    for a free_answer operation, which carries the model's own. None when
+    SAMANTHA_LLM_OUTPUT_MODE=free_text or when parse_failure is set.
 
-    parsed_answer_type: the answer_type field from the structured JSON response.
-    None under the same conditions as parsed_order_ids.
+    parsed_answer_type: the answer_type from the structured JSON response. On
+    the operation path it is derived from the operation by a fixed table (D9),
+    not chosen by the model, except for a free_answer operation. None under
+    the same conditions as parsed_order_ids.
+
+    operation, operation_args, operation_spec_hashes (design D13): the
+    operation the model chose (its ``op`` value, including free_answer), the
+    canonical JSON of its arguments without ``op``, and the (rule_id, hash)
+    pairs of every rule the executor evaluated. With the database_state_hash
+    inputs and the resolved rule specs they let an auditor re-derive the
+    answer. Default-valued so earlier receipts still verify.
+    operation_state_ignored is True when the operation carried both
+    ``where.state`` and ``where.state_class``: the class alone selected the
+    states, and ``operation_args`` still shows the ``state`` list as emitted.
 
     parse_failure: backward-compat only. Production parse failures
     now emit a RefusalTrace (STAGE_PRE_UNPARSEABLE) instead of a QueryTrace,
     so new receipts always carry None here; the field remains so legacy
     stored receipts ("json_decode" / "schema_violation") still deserialize.
+
+    engine_name, engine_version, grammar_enforced, chat_template_kwargs and
+    json_schema_digest record the inference engine provenance of the
+    call, so a routing change can be traced to an engine or schema change.
     """
 
     kind: Literal["query"] = "query"
@@ -96,6 +114,34 @@ class QueryTrace(BaseModel, frozen=True):
     # PR243 review S4: distinguishes "no role provided" from "role was
     # dropped during coercion" for post-hoc accuracy analysis.
     user_role_coercion_failure: bool = False
+    # Engine provenance, copied from LLMResponse. Default-valued so
+    # receipts signed before these fields existed still verify (exclude_defaults drops them
+    # from the canonical payload). "unknown" / None means the backend could
+    # not report it; never invented. engine_name / engine_version identify the
+    # inference engine; grammar_enforced is None when no grammar was requested
+    # (free_text mode) or could not be determined; chat_template_kwargs is the
+    # dict sent on the wire (None when omitted); json_schema_digest is the
+    # sha256 hex of the schema sent as response_format (None in free_text mode).
+    engine_name: str = "unknown"
+    engine_version: str = "unknown"
+    grammar_enforced: bool | None = None
+    chat_template_kwargs: dict[str, Any] | None = None
+    json_schema_digest: str | None = None
+    # Version of the model profile the request used (None when the
+    # model is unprofiled or the backend has no profiles). Default-valued for
+    # the same reason as the engine provenance fields above.
+    profile_version: int | None = None
+    # Design D13: the operation path's audit fields. Default-valued, so
+    # exclude_defaults keeps them out of the canonical payload of receipts
+    # signed before they existed.
+    operation: str | None = None
+    operation_args: str = ""
+    operation_spec_hashes: tuple[tuple[str, str], ...] = ()
+    # The model set where.state beside where.state_class, and the
+    # executor ignored state. operation_args still holds the operation as
+    # emitted. Default-valued, so exclude_defaults keeps it out of receipts
+    # signed before it existed.
+    operation_state_ignored: bool = False
 
     @model_validator(mode="after")
     def _tri_state_invariant(self) -> QueryTrace:
@@ -162,6 +208,16 @@ _REFUSAL_REASONS = Literal[
     "STAGE_PRE_LLM_UNAVAILABLE",
     "STAGE_PRE_UNPARSEABLE",
     "STAGE_PRE_PHI_BOUNDARY",
+    # Design D11: the operation parsed but cannot run, or the executor refused it.
+    "STAGE_PRE_INVALID_OPERATION",
+    "STAGE_PRE_EXECUTOR_ERROR",
+    # The response is unusable as an answer: cut off at the token
+    # limit, produced without grammar enforcement, or an empty fallback list.
+    "STAGE_PRE_TRUNCATED",
+    "STAGE_PRE_GRAMMAR_UNENFORCED",
+    "STAGE_PRE_EMPTY_ANSWER",
+    # A free_answer names an order not in the request.
+    "STAGE_PRE_UNKNOWN_ORDER",
 ]
 
 
@@ -239,6 +295,8 @@ class LLMReviewTrace(BaseModel, frozen=True):
     migration. The failure branch of the invariant therefore exists as an
     enforced contract for future writers, not as a path exercised by today's
     production code. (PR204 review #5.)
+
+    The engine provenance fields carry the same meaning as on QueryTrace.
     """
 
     kind: Literal["llm_review"] = "llm_review"
@@ -250,6 +308,14 @@ class LLMReviewTrace(BaseModel, frozen=True):
     # with pre-structured-output receipts.
     parsed_disposition: Literal["accept", "reject", "escalate"] | None = None
     parse_failure: Literal["json_decode", "schema_violation"] | None = None
+    # Engine provenance, same five fields and semantics as QueryTrace.
+    engine_name: str = "unknown"
+    engine_version: str = "unknown"
+    grammar_enforced: bool | None = None
+    chat_template_kwargs: dict[str, Any] | None = None
+    json_schema_digest: str | None = None
+    # Model profile version, same semantics as QueryTrace.
+    profile_version: int | None = None
 
     @model_validator(mode="after")
     def _tri_state_invariant(self) -> LLMReviewTrace:

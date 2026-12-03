@@ -1,0 +1,19 @@
+{
+  "fixture_id": "DW-S16",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWS16, Synthetic",
+    "age": 86,
+    "sex": "M",
+    "specimen_type": "excision",
+    "anatomic_site": "right breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 2,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "decalcified": true
+  }
+}

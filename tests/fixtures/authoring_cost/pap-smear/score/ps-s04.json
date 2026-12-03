@@ -1,0 +1,19 @@
+{
+  "fixture_id": "PS-S04",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS04, Synthetic",
+    "age": 26,
+    "sex": "F",
+    "specimen_type": "pap smear",
+    "anatomic_site": "right breast",
+    "fixative": "alcohol",
+    "fixation_time_hours": 48.0,
+    "ordered_tests": [
+      "PR",
+      "Ki-67"
+    ],
+    "priority": "stat",
+    "billing_info_present": false
+  }
+}

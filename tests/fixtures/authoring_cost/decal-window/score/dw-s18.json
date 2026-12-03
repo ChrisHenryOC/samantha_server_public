@@ -1,0 +1,21 @@
+{
+  "fixture_id": "DW-S18",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWS18, Synthetic",
+    "age": 37,
+    "sex": "M",
+    "specimen_type": "core_biopsy",
+    "anatomic_site": "left breast",
+    "fixative": "alcohol",
+    "fixation_time_hours": 96.0,
+    "ordered_tests": [
+      "ER",
+      "PR",
+      "HER2"
+    ],
+    "priority": "rush",
+    "billing_info_present": true,
+    "decalcified": true
+  }
+}

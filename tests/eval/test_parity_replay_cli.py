@@ -282,3 +282,37 @@ def test_cli_persists_receipts_db_alongside_artifacts(tmp_path: Path) -> None:
     receipts_path = out / "parity-persist-001.receipts.sqlite"
     assert receipts_path.exists()
     assert captured["receipts_db_path"] == receipts_path
+
+
+def test_cli_escaping_exception_is_exported_type_only(tmp_path: Path) -> None:
+    """(R2): an exception escaping replay() (e.g. a ValueError carrying a
+    path) is recorded on the parent span by type name only."""
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from samantha_server.eval.parity_replay import main
+    from samantha_server.observability.counters import CounterRegistry
+    from samantha_server.observability.otel import PARENT_SPAN_NAME, configure_otel
+    from tests.observability.span_hygiene import (
+        CANARY,
+        assert_no_secret_exported,
+        assert_type_only_error,
+    )
+
+    exporter = InMemorySpanExporter()
+    configure_otel(CounterRegistry(), test_exporter=exporter)
+    exporter.clear()
+
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    with patch(
+        "samantha_server.eval.parity_replay.replay", side_effect=ValueError(f"bad {CANARY}")
+    ):
+        exit_code = main(
+            ["--subset", "screening", "--corpus", str(corpus), "--out", str(tmp_path / "out")]
+        )
+
+    assert exit_code == 1
+    spans = assert_no_secret_exported(exporter)
+    (parent,) = [s for s in spans if s.name == PARENT_SPAN_NAME]
+    assert_type_only_error(parent, "ValueError")
+    exporter.clear()

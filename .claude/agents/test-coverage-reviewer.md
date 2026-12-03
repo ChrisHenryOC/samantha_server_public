@@ -5,7 +5,7 @@ tools: Glob, Grep, Read, Write, TodoWrite
 model: sonnet
 ---
 
-Test coverage specialist. See `_base-reviewer.md` for shared context and output format.
+Test coverage specialist. First Read `.claude/agents/_base-reviewer.md` in full before reviewing: its Review Process (including reading the changed functions' callers and callees) and its Structured findings section are both mandatory, and searching it for one section is not enough.
 
 ## Focus Areas
 

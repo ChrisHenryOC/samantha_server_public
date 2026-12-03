@@ -1,0 +1,14 @@
+{
+  "key_id": "v1",
+  "key_seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "receipts": {
+    "llm_review_json_success": {
+      "payload_json": "{\"also_matched\":[],\"applied_rule_id\":null,\"decision_traces\":[{\"disposition\":\"accept\",\"kind\":\"llm_review\",\"model_id\":\"test-model\",\"parsed_disposition\":\"accept\",\"response_text_hash\":\"4444444444444444444444444444444444444444444444444444444444444444\",\"skill_doc_hash\":\"2222222222222222222222222222222222222222222222222222222222222222\"}],\"dispatched_rule_ids\":[],\"event_input_hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"flags_added\":[],\"flags_cleared\":[],\"latency_us\":7,\"next_state\":\"HOLD\",\"outcome\":\"llm_query\",\"primitive_traces\":{}}",
+      "signature_hex": "ab968b18fc876d599d84944e9dee62b52e253d7c39ea1206a3e29162cbccf50da1782df8b796fd4145acfe9008dac7ced5d71c4ac6f1cf61401ee1096b639603"
+    },
+    "query_json_success": {
+      "payload_json": "{\"also_matched\":[],\"applied_rule_id\":null,\"decision_traces\":[{\"kind\":\"query\",\"model_id\":\"test-model\",\"parsed_answer_type\":\"order_status\",\"parsed_order_ids\":[\"ORD-1\"],\"query_text_hash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"response_text_hash\":\"3333333333333333333333333333333333333333333333333333333333333333\",\"scenarios_cited\":[\"SC-001\"],\"skill_doc_hash\":\"2222222222222222222222222222222222222222222222222222222222222222\"}],\"dispatched_rule_ids\":[],\"event_input_hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"flags_added\":[],\"flags_cleared\":[],\"latency_us\":7,\"next_state\":\"HOLD\",\"outcome\":\"llm_query\",\"primitive_traces\":{}}",
+      "signature_hex": "3bd8fbc435d88702d049f9382c341852488fb573a7b4c442386a9342b910961c6900aed4a22b0ba577a1cfeb1bd00ebb2b6e06e0c4db9e2c999a4467e7e96702"
+    }
+  }
+}

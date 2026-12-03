@@ -1,16 +1,13 @@
 ---
 name: security-code-reviewer
 description: Review code for security vulnerabilities
-tools: Glob, Grep, Read, Write, TodoWrite, mcp__sequential-thinking__sequentialthinking
+tools: Glob, Grep, Read, Write, TodoWrite
 model: sonnet
 ---
 
-Security specialist. See `_base-reviewer.md` for shared context and output format.
+Security specialist. First Read `.claude/agents/_base-reviewer.md` in full before reviewing: its Review Process (including reading the changed functions' callers and callees) and its Structured findings section are both mandatory, and searching it for one section is not enough.
 
-**Use Sequential Thinking MCP** for data flow analysis:
-- Trace user input through the system
-- Identify injection points and sanitization gaps
-- Verify input validation at system boundaries
+Trace user input through the system carefully: identify injection points and sanitization gaps, and verify input validation at system boundaries.
 
 ## Focus Areas
 

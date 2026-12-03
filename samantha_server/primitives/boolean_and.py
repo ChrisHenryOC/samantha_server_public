@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, field_validator
 
-from samantha_server.models import SpecimenContext
+from samantha_server.models import FieldSource
 from samantha_server.primitives.trace import PrimitiveTrace
 
 if TYPE_CHECKING:
@@ -32,10 +32,10 @@ class BooleanAnd(BaseModel, frozen=True):
             raise ValueError("BooleanAnd requires at least one child")
         return v
 
-    def evaluate(self, ctx: SpecimenContext) -> bool:
+    def evaluate(self, ctx: FieldSource) -> bool:
         return all(child.evaluate(ctx) for child in self.children)
 
-    def trace(self, ctx: SpecimenContext) -> PrimitiveTrace:
+    def trace(self, ctx: FieldSource) -> PrimitiveTrace:
         evaluated: list[PrimitiveTrace] = []
         result = True
         for child in self.children:

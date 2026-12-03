@@ -16,6 +16,8 @@ import json
 
 import pytest
 
+from tests.llm.query_response_helpers import free_answer_json
+
 
 def test_query_trace_old_json_deserializes_with_new_fields_none() -> None:
     """Legacy QueryTrace JSON deserializes; new fields are None."""
@@ -241,12 +243,12 @@ def test_response_text_hash_differs_json_success_vs_free_text() -> None:
     """
     import json as _json
 
-    raw = '{"answer_type":"no_orders","order_ids":[],"reasoning":"","caveats":""}'
+    raw = free_answer_json("no_orders")
 
     # JSON-success hash = canonical JSON of parsed model
-    from samantha_server.llm.schemas import QueryResponseV1
+    from samantha_server.llm.schemas import QueryResponseV2
 
-    parsed = QueryResponseV1.model_validate_json(raw)
+    parsed = QueryResponseV2.model_validate_json(raw)
     canonical = _json.dumps(parsed.model_dump(), sort_keys=True, separators=(",", ":"))
     json_success_hash = hashlib.sha256(canonical.encode()).hexdigest()
 

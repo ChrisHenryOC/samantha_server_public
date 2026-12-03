@@ -126,6 +126,7 @@ async def _consume(state: AppState) -> None:
                 llm_client=state.llm_client,
                 skills_index=state.skill_index,
                 rule_index=state.rule_index,
+                rule_failed_catalog=state.rule_failed_catalog,
                 prompt_timestamp=current_payload.prompt_timestamp,
             )
             # INVARIANT: dispatch_event() has already called emit_receipt() (the
@@ -241,7 +242,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # The provider is stored on AppState so ``aclose`` can flush it.
     # ``configure_otel`` reuses an already-installed SDK provider (the
     # test-conftest pattern); production always installs a fresh one.
-    _tracer, provider, _exporter = configure_otel(state.counters)
+    # configure_otel can raise MisconfiguredEnvironmentError (the off-host
+    # policy, or a missing Langfuse key) after build_app_state has opened
+    # the receipt store, so release state before re-raising. A cleanup failure
+    # is logged, not raised, so it cannot mask the startup error.
+    try:
+        _tracer, provider, _exporter = configure_otel(state.counters)
+    except BaseException:
+        try:
+            await state.aclose()
+        except Exception:
+            _log.exception("state.aclose() failed after configure_otel raised")
+        raise
     state.tracer_provider = provider
 
     app.state.engine = state
@@ -472,14 +484,12 @@ def create_app() -> FastAPI:
     Returns a fully-configured FastAPI instance ready for Uvicorn. In tests,
     the lifespan context is bypassed by setting app.state.engine directly.
     """
-    import samantha_server
-
-    version = getattr(samantha_server, "__version__", "0.1.0")
+    from samantha_server import __version__
 
     app = FastAPI(
         lifespan=lifespan,
         title="samantha_server",
-        version=version,
+        version=__version__,
         docs_url=None,
         redoc_url=None,
         # openapi_url=None is the plan's

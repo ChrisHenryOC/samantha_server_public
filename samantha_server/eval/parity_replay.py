@@ -48,6 +48,7 @@ from samantha_server.observability.otel import (
     ENVIRONMENT_PARITY,
     PARENT_SPAN_NAME,
     stamp_trace_attributes,
+    start_type_only_span,
 )
 from samantha_server.observability.trace_context import TraceContext
 from samantha_server.scenarios.replay import replay
@@ -157,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         # Emits via the canonical langfuse.* / metadata.* surface (the
         # legacy samantha.environment key was dropped in the schema dedupe).
         tracer = trace.get_tracer("samantha_server.eval.parity_replay")
-        with tracer.start_as_current_span(PARENT_SPAN_NAME) as span:
+        with start_type_only_span(tracer, PARENT_SPAN_NAME) as span:
             stamp_trace_attributes(span, TraceContext(environment=ENVIRONMENT_PARITY))
             report = replay(
                 corpus_for_replay,

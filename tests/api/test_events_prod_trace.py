@@ -430,3 +430,89 @@ def test_prod_path_span_omits_order_id_attribute_when_none(
         "samantha.order_id must be absent from the prod-path span when decision.order_id is None; "
         f"got {attrs.get('samantha.order_id')!r}"
     )
+
+
+# ---------------------------------------------------------------------------
+# Exception hygiene: the parent span records exception type names only
+# ---------------------------------------------------------------------------
+
+
+def _post_event(app: FastAPI, *, raise_server_exceptions: bool = True) -> Any:
+    token = _make_events_submit_token()
+    with patch("samantha_server.api.rbac._get_rbac_hmac_key", return_value=_EVENTS_TEST_KEY):
+        client = TestClient(app, raise_server_exceptions=raise_server_exceptions)
+        return client.post(
+            "/events",
+            json=_make_event_request_body(),
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+
+def _parent_span(exporter: InMemorySpanExporter) -> Any:
+    from tests.observability.span_hygiene import assert_no_secret_exported
+
+    spans = assert_no_secret_exported(exporter)
+    return next(s for s in spans if s.name == PARENT_SPAN_NAME)
+
+
+def test_prod_path_escaping_exception_is_exported_type_only(
+    _local_exporter: InMemorySpanExporter,
+) -> None:
+    """An exception escaping the span (the consumer failing the future) is type-only."""
+    from tests.observability.span_hygiene import CANARY, assert_type_only_error
+
+    app, _state = _make_test_app()
+
+    async def _fail(queue, *, item, priority, counters, retry_after_sec, otel_context):  # type: ignore[no-untyped-def]
+        item.future.set_exception(RuntimeError(CANARY))
+
+    with (
+        patch("samantha_server.api.events.enqueue_or_reject", side_effect=_fail),
+        pytest.raises(RuntimeError),
+    ):
+        _post_event(app)
+
+    assert_type_only_error(_parent_span(_local_exporter), "RuntimeError")
+
+
+def test_prod_path_backpressure_branch_is_exported_type_only(
+    _local_exporter: InMemorySpanExporter,
+) -> None:
+    from samantha_server.api.backpressure import BackpressureRejection
+
+    app, _state = _make_test_app()
+
+    async def _reject(queue, *, item, priority, counters, retry_after_sec, otel_context):  # type: ignore[no-untyped-def]
+        raise BackpressureRejection(bound=256, depth=256, retry_after_sec=1)
+
+    with patch("samantha_server.api.events.enqueue_or_reject", side_effect=_reject):
+        resp = _post_event(app)
+
+    assert resp.status_code == 503
+    span = _parent_span(_local_exporter)
+    assert span.status.description == "backpressure_rejection"
+    events = [e for e in span.events if e.name == "exception"]
+    assert [dict(e.attributes or {}) for e in events] == [
+        {"exception.type": "BackpressureRejection"}
+    ]
+
+
+def test_prod_path_timeout_branch_is_exported_type_only(
+    _local_exporter: InMemorySpanExporter,
+) -> None:
+    app, _state = _make_test_app()
+
+    async def _never_resolves(queue, *, item, priority, counters, retry_after_sec, otel_context):  # type: ignore[no-untyped-def]
+        return None
+
+    with (
+        patch("samantha_server.api.events.enqueue_or_reject", side_effect=_never_resolves),
+        patch("samantha_server.api.events._get_dispatch_timeout", return_value=0.01),
+    ):
+        resp = _post_event(app)
+
+    assert resp.status_code == 504
+    span = _parent_span(_local_exporter)
+    assert span.status.description == "dispatch_timeout"
+    events = [e for e in span.events if e.name == "exception"]
+    assert [dict(e.attributes or {}) for e in events] == [{"exception.type": "TimeoutError"}]

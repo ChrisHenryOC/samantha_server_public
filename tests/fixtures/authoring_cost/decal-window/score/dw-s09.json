@@ -1,0 +1,20 @@
+{
+  "fixture_id": "DW-S09",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWS09, Synthetic",
+    "age": 74,
+    "sex": "M",
+    "specimen_type": "lumpectomy",
+    "anatomic_site": "left axillary lymph node",
+    "fixative": "alcohol",
+    "fixation_time_hours": 47.9,
+    "ordered_tests": [
+      "H&E",
+      "HER2"
+    ],
+    "priority": "stat",
+    "billing_info_present": false,
+    "decalcified": true
+  }
+}

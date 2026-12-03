@@ -105,6 +105,9 @@ class Scenario:
     # Role of the user making the query. When present in the fixture,
     # loaded verbatim (validated against VALID_USER_ROLES). When absent, None.
     user_role: UserRole | None = None
+    # Id of the fixture a mechanical variant was derived from. None for
+    # every scenario the loader returns; set only by ``scenarios.variants``.
+    variant_of: str | None = None
 
     @property
     def expected_query_content(self) -> frozenset[str] | None:

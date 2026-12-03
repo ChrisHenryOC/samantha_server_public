@@ -424,9 +424,9 @@ def test_probe_uses_get_v1_models() -> None:
 
     OMLXClient(_transport=httpx.MockTransport(_handler))
 
-    probe_reqs = [r for r in captured if r.method == "GET"]
+    # The client also makes a best-effort GET /openapi.json; select the models probe.
+    probe_reqs = [r for r in captured if r.method == "GET" and r.url.path == "/v1/models"]
     assert len(probe_reqs) == 1
-    assert "/v1/models" in str(probe_reqs[0].url)
 
 
 def test_probe_empty_body_raises_model_load_error() -> None:
@@ -650,7 +650,7 @@ def test_probe_auth_header_sent_when_token_set() -> None:
 
     OMLXClient(_transport=httpx.MockTransport(_handler), auth_token="probe-token")
 
-    probe_reqs = [r for r in captured if r.method == "GET"]
+    probe_reqs = [r for r in captured if r.method == "GET" and r.url.path == "/v1/models"]
     assert len(probe_reqs) == 1
     assert probe_reqs[0].headers.get("Authorization") == "Bearer probe-token"
 

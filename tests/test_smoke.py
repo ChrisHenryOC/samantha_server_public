@@ -27,3 +27,14 @@ def test_import_scenarios() -> None:
 
 def test_import_receipts() -> None:
     import samantha_server.receipts  # noqa: F401
+
+
+def test_package_version_matches_pyproject() -> None:
+    import tomllib
+    from pathlib import Path
+
+    import samantha_server
+
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    expected = tomllib.loads(pyproject.read_text())["project"]["version"]
+    assert samantha_server.__version__ == expected

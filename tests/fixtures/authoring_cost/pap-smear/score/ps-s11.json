@@ -1,0 +1,18 @@
+{
+  "fixture_id": "PS-S11",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS11, Synthetic",
+    "age": 88,
+    "sex": "F",
+    "specimen_type": "direct_smear",
+    "anatomic_site": "right breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 5.0,
+    "ordered_tests": [
+      "ER"
+    ],
+    "priority": "rush",
+    "billing_info_present": true
+  }
+}

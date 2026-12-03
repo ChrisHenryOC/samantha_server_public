@@ -1,0 +1,18 @@
+{
+  "fixture_id": "HC-S20",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-HCS20, Synthetic",
+    "age": 46,
+    "sex": "F",
+    "specimen_type": "biopsy",
+    "anatomic_site": "right breast, 2 o'clock",
+    "fixative": "10% neutral buffered formalin",
+    "fixation_time_hours": 6.0,
+    "ordered_tests": [
+      "HER2"
+    ],
+    "priority": "routine",
+    "billing_info_present": false
+  }
+}

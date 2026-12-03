@@ -1,0 +1,19 @@
+{
+  "fixture_id": "AP-09",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-AP09, Synthetic",
+    "age": 49,
+    "sex": "F",
+    "specimen_type": "mastectomy",
+    "anatomic_site": "left breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 24.0,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "clinical_history": "Triple-negative breast cancer on KEYNOTE-522 regimen, completed all neoadjuvant cycles."
+  }
+}

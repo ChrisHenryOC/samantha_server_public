@@ -15,7 +15,6 @@ Decision (G2): WEB_CONCURRENCY > 1 is a hard-fail. See Phase 3 design doc
 from __future__ import annotations
 
 import asyncio
-import base64
 import logging
 import os
 import sqlite3
@@ -37,6 +36,7 @@ from samantha_server.observability.counters import CounterRegistry
 from samantha_server.observability.drift import DriftMonitor
 from samantha_server.queue.priority import PriorityEventQueue
 from samantha_server.rules.loader import RuleIndex
+from samantha_server.rules.query_executor import CatalogEntry, build_rule_failed_catalog
 from samantha_server.scenarios.loader import Scenario
 from samantha_server.skills.loader import SkillSpec
 
@@ -119,6 +119,12 @@ class AppState:
     consumer_task:
         Long-lived asyncio.Task that drains the queue. None until lifespan
         starts it in app.py. Cancelled and awaited in the lifespan finally clause.
+    rule_failed_catalog:
+        The ``rule_failed`` allowlist resolved against ``rule_index`` once at
+        startup (design D5), so a misconfigured allowlist fails startup and no
+        request re-walks or re-hashes the specs. ``None`` only on the unit-test
+        path that builds AppState directly; the handler then refuses any
+        ``rule_failed`` operation.
     is_draining:
         Set to True by the SIGTERM handler. Step 4 consumers check this flag
         and return 503 during the drain window.
@@ -137,6 +143,7 @@ class AppState:
     receipt_audit_conn: sqlite3.Connection
     consumer_task: asyncio.Task[None] | None = field(default=None)
     is_draining: bool = field(default=False)
+    rule_failed_catalog: Mapping[str, CatalogEntry] | None = field(default=None)
     # ``None`` means OTel was not configured — the unit-test path that
     # builds AppState directly via ``make_minimal_app_state``.
     tracer_provider: TracerProvider | None = field(default=None)
@@ -293,11 +300,6 @@ def build_app_state(
     # Lazy import to avoid triggering config sentinel at collection time.
     import samantha_server.config as cfg
 
-    # Step 9: Seed OTEL_EXPORTER_OTLP_HEADERS *before* configure_otel
-    # constructs the OTLP exporter. The exporter reads the env var at
-    # construction time, so the ordering is load-bearing.
-    _seed_langfuse_otlp_headers()
-
     # G2: hard-fail if operator accidentally sets WEB_CONCURRENCY > 1.
     # No escape hatch ships in v0; multi-worker support is the only legitimate override.
     if cfg.WEB_CONCURRENCY > 1:
@@ -310,6 +312,10 @@ def build_app_state(
 
     # Load engine indexes.
     rule_index = _load_rule_index()
+    try:
+        rule_failed_catalog = build_rule_failed_catalog(rule_index)
+    except ValueError as exc:
+        raise MisconfiguredEnvironmentError(str(exc)) from exc
     scenario_index = _load_scenario_index()
     skill_index = _load_skill_index()
 
@@ -367,6 +373,7 @@ def build_app_state(
 
     return AppState(
         rule_index=rule_index,
+        rule_failed_catalog=rule_failed_catalog,
         scenario_index=scenario_index,
         skill_index=skill_index,
         llm_client=llm_client,
@@ -415,8 +422,6 @@ def _load_scenario_index() -> ScenarioIndex:
     per the plan's "build_app_state raises loudly on misconfig" invariant
 .
     """
-    import os
-
     from samantha_server.scenarios.index import build_scenario_index
     from samantha_server.scenarios.loader import load_scenarios
 
@@ -461,8 +466,15 @@ def _load_skill_index() -> SkillIndex:
     return discover()
 
 
-def _build_llm_client() -> LLMClient:
+def _build_llm_client(*, allow_unprofiled: bool = False) -> LLMClient:
     """Build the LLM client from config.
+
+    The oMLX branch refuses a model id with no profile in
+    `llm/model_profiles.py`, in every output mode (specimen review calls
+    `complete_json` regardless of mode), because serving it would run on
+    defaults no one has validated. `allow_unprofiled=True` lifts that for the
+    replay `--models` sweep, which screens candidates before they have a
+    profile.
 
     PHI invariant: the literal clinical-query text
     travels in the LLM prompt unredacted under the local-LLM +
@@ -475,6 +487,7 @@ def _build_llm_client() -> LLMClient:
     """
     import samantha_server.config as cfg
     from samantha_server.llm.mlx_client import MLXClient
+    from samantha_server.llm.model_profiles import profile_for
     from samantha_server.llm.omlx_client import OMLXClient
 
     if cfg.LLM_PROVIDER == "mlx":
@@ -482,57 +495,18 @@ def _build_llm_client() -> LLMClient:
         return MLXClient(model_path=cfg.LLM_MODEL_PATH)
 
     if cfg.LLM_PROVIDER == "omlx":
+        if not allow_unprofiled and profile_for(cfg.LLM_MODEL_NAME) is None:
+            raise MisconfiguredEnvironmentError(
+                f"LLM_MODEL_NAME={cfg.LLM_MODEL_NAME!r} has no model profile; the served "
+                "API refuses an unprofiled model. Add a profile to "
+                "samantha_server/llm/model_profiles.py to serve it."
+            )
         # OMLXClient probes the loopback oMLX server at construction.
         return OMLXClient()
 
     raise MisconfiguredEnvironmentError(
         f"Unknown LLM_PROVIDER={cfg.LLM_PROVIDER!r}. Supported: 'mlx', 'omlx'."
     )
-
-
-def _seed_langfuse_otlp_headers() -> None:
-    """When LANGFUSE_ENABLED=true, write Basic auth into OTEL_EXPORTER_OTLP_HEADERS.
-
-    The OTLP HTTP exporter reads ``OTEL_EXPORTER_OTLP_HEADERS`` at
-    construction time; this helper must run before
-    ``configure_otel`` so the constructed exporter sees the
-    Authorization header.
-
-    G18: the error message names the missing variable but does not
-    echo any partial-key value.
-
-    Merging: ``OTEL_EXPORTER_OTLP_HEADERS`` is comma-separated
-    ``key=value`` pairs (per the OTel spec). If the operator already
-    set non-Authorization headers (e.g., a tracing tag), we preserve
-    them and only inject / replace the ``Authorization`` entry. The
-    previous overwrite-everything form would silently clobber
-    operator-set headers.
-    """
-    import samantha_server.config as cfg
-
-    if not cfg.LANGFUSE_ENABLED:
-        return
-
-    if not cfg.LANGFUSE_PUBLIC_KEY:
-        raise MisconfiguredEnvironmentError(
-            "LANGFUSE_ENABLED=true requires a non-empty LANGFUSE_PUBLIC_KEY."
-        )
-    if not cfg.LANGFUSE_SECRET_KEY:
-        raise MisconfiguredEnvironmentError(
-            "LANGFUSE_ENABLED=true requires a non-empty LANGFUSE_SECRET_KEY."
-        )
-
-    creds = f"{cfg.LANGFUSE_PUBLIC_KEY}:{cfg.LANGFUSE_SECRET_KEY}"
-    encoded = base64.b64encode(creds.encode("utf-8")).decode("ascii")
-    auth_header = f"Authorization=Basic {encoded}"
-
-    existing = os.environ.get("OTEL_EXPORTER_OTLP_HEADERS", "")
-    preserved = [
-        pair.strip()
-        for pair in existing.split(",")
-        if pair.strip() and not pair.strip().lower().startswith("authorization=")
-    ]
-    os.environ["OTEL_EXPORTER_OTLP_HEADERS"] = ",".join([*preserved, auth_header])
 
 
 __all__ = ["AppState", "ScenarioIndex", "SkillIndex", "build_app_state"]

@@ -1,4 +1,4 @@
-"""Tests for _aggregate_n_sweep_reports.
+"""Tests for aggregate_n_sweep_reports.
 
 Verifies per-fixture pass/total aggregation across multiple AccuracyReport
 instances. Tests corpus-stability assertion (scenario set must be identical
@@ -15,7 +15,7 @@ from samantha_server.scenarios.replay import (
     PredictedOutput,
     ScenarioVerdict,
     StepVerdict,
-    _aggregate_n_sweep_reports,
+    aggregate_n_sweep_reports,
 )
 
 
@@ -69,7 +69,7 @@ class TestAggregateNSweepReports:
             _make_report([_make_verdict("A", passed=True)]),
             _make_report([_make_verdict("A", passed=True)]),
         ]
-        result = _aggregate_n_sweep_reports(reports)
+        result = aggregate_n_sweep_reports(reports)
         assert result == {"A": (3, 3)}
 
     def test_mixed_passes(self) -> None:
@@ -97,7 +97,7 @@ class TestAggregateNSweepReports:
                 ]
             ),
         ]
-        result = _aggregate_n_sweep_reports(reports)
+        result = aggregate_n_sweep_reports(reports)
         assert result == {"A": (3, 3), "B": (2, 3), "C": (0, 3)}
 
     def test_single_report(self) -> None:
@@ -110,7 +110,7 @@ class TestAggregateNSweepReports:
                 ]
             )
         ]
-        result = _aggregate_n_sweep_reports(reports)
+        result = aggregate_n_sweep_reports(reports)
         assert result == {"X": (1, 1), "Y": (0, 1)}
 
     def test_scenario_set_mismatch_raises(self) -> None:
@@ -118,9 +118,9 @@ class TestAggregateNSweepReports:
         report_a = _make_report([_make_verdict("A", passed=True)])
         report_b = _make_report([_make_verdict("B", passed=True)])
         with pytest.raises(ValueError, match="scenario.*mismatch|corpus.*stability|differ"):
-            _aggregate_n_sweep_reports([report_a, report_b])
+            aggregate_n_sweep_reports([report_a, report_b])
 
     def test_aggregate_empty_reports_returns_empty_dict(self) -> None:
-        """_aggregate_n_sweep_reports([]) returns an empty dict."""
-        result = _aggregate_n_sweep_reports([])
+        """aggregate_n_sweep_reports([]) returns an empty dict."""
+        result = aggregate_n_sweep_reports([])
         assert result == {}

@@ -1,0 +1,18 @@
+{
+  "fixture_id": "PS-S14",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS14, Synthetic",
+    "age": 25,
+    "sex": "F",
+    "anatomic_site": "right breast, 2 o'clock",
+    "fixative": "alcohol",
+    "fixation_time_hours": null,
+    "ordered_tests": [
+      "H&E",
+      "HER2"
+    ],
+    "priority": "rush",
+    "billing_info_present": false
+  }
+}

@@ -380,7 +380,7 @@ def test_complete_json_omits_chat_template_kwargs_when_client_has_none() -> None
     """Default-off: a client with no chat_template_kwargs sends no field in the body.
 
     Preserves the legacy request shape for the in-flight Gemma baseline
-    and any model not explicitly mapped in chat_template_config.
+    and any model whose profile sets no kwargs.
     """
     from samantha_server.llm.omlx_client import OMLXClient
 
@@ -473,7 +473,8 @@ def test_complete_includes_chat_template_kwargs_when_client_has_them() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Auto-lookup from chat_template_config based on configured model
+# Kwargs auto-derived from the model profile registry for
+# the configured model
 #
 # These tests exercise OMLXClient constructor behavior (the auto-lookup path
 # at __init__) AND its wire-format effect (whether the resulting kwargs show
@@ -485,21 +486,38 @@ def test_complete_includes_chat_template_kwargs_when_client_has_them() -> None:
 # assertions kept them here.
 # ---------------------------------------------------------------------------
 
+_THINKING_OFF_ID = "thinking-off-model"
 
-def test_omlx_client_auto_looks_up_kwargs_from_chat_template_config(
-    monkeypatch: pytest.MonkeyPatch,
+
+@pytest.fixture
+def thinking_off_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Register a profile that sets enable_thinking=False, and point the runtime at it.
+
+    The shipped profiles set no kwargs, so the registry is patched to
+    exercise the profile-to-wire path.
+    """
+    from types import MappingProxyType
+
+    import samantha_server.config as cfg
+    from samantha_server.llm import model_profiles
+    from samantha_server.llm.model_profiles import ModelProfile
+
+    profile = ModelProfile(
+        version=1, chat_template_kwargs=MappingProxyType({"enable_thinking": False})
+    )
+    monkeypatch.setattr(model_profiles, "_PROFILES", MappingProxyType({_THINKING_OFF_ID: profile}))
+    monkeypatch.setattr(cfg, "LLM_MODEL_NAME", _THINKING_OFF_ID)
+
+
+def test_omlx_client_auto_looks_up_kwargs_from_model_profile(
+    thinking_off_profile: None,
 ) -> None:
     """When no explicit chat_template_kwargs is passed, the client falls back to
-    the per-model config lookup keyed on config.LLM_MODEL_NAME.
+    the profile registered for config.LLM_MODEL_NAME.
 
-    Ensures that simply pointing the runtime at Qwen3.5-27B (via env) is
-    sufficient — operators don't need a separate config flip to enable
-    enable_thinking=False.
+    Ensures that simply pointing the runtime at a profiled model (via env)
+    is sufficient: operators don't need a separate config flip.
     """
-    import samantha_server.config as cfg
-
-    monkeypatch.setattr(cfg, "LLM_MODEL_NAME", "mlx-community/Qwen3.5-27B-4bit")  # nosec: model-id
-
     from samantha_server.llm.omlx_client import OMLXClient
 
     captured, transport = _captured_body_transport()
@@ -508,8 +526,8 @@ def test_omlx_client_auto_looks_up_kwargs_from_chat_template_config(
 
     assert len(captured) == 1
     assert captured[0].get("chat_template_kwargs") == {"enable_thinking": False}, (
-        "OMLXClient should auto-derive chat_template_kwargs from chat_template_config "
-        "based on the configured model name"
+        "OMLXClient should auto-derive chat_template_kwargs from the model profile "
+        "registered for the configured model name"
     )
 
 
@@ -535,17 +553,13 @@ def test_omlx_client_auto_lookup_returns_no_kwargs_for_baseline(
 
 
 def test_explicit_chat_template_kwargs_override_auto_lookup(
-    monkeypatch: pytest.MonkeyPatch,
+    thinking_off_profile: None,
 ) -> None:
     """An explicit constructor kwarg wins over the auto-lookup.
 
     Pin the precedence rule so a future caller can short-circuit the
-    config table for tests or one-off experiments.
+    registry for tests or one-off experiments.
     """
-    import samantha_server.config as cfg
-
-    monkeypatch.setattr(cfg, "LLM_MODEL_NAME", "mlx-community/Qwen3.5-27B-4bit")  # nosec: model-id
-
     from samantha_server.llm.omlx_client import OMLXClient
 
     captured, transport = _captured_body_transport()
@@ -563,7 +577,7 @@ def test_explicit_chat_template_kwargs_override_auto_lookup(
 
 
 def test_explicit_empty_dict_is_treated_as_no_override(
-    monkeypatch: pytest.MonkeyPatch,
+    thinking_off_profile: None,
 ) -> None:
     """`chat_template_kwargs={}` must NOT stamp the field on the wire.
 
@@ -575,13 +589,9 @@ def test_explicit_empty_dict_is_treated_as_no_override(
     identically to `None`: no field emitted, no auto-lookup performed.
 
     Auto-lookup is intentionally suppressed here too — passing `{}`
-    explicitly is the documented "I want no kwargs even if a table
-    entry would set some" escape hatch.
+    explicitly is the documented "I want no kwargs even if a profile
+    would set some" escape hatch.
     """
-    import samantha_server.config as cfg
-
-    monkeypatch.setattr(cfg, "LLM_MODEL_NAME", "mlx-community/Qwen3.5-27B-4bit")  # nosec: model-id
-
     from samantha_server.llm.omlx_client import OMLXClient
 
     captured, transport = _captured_body_transport()

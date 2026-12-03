@@ -144,7 +144,7 @@ def _validate_model_path(
     return resolved
 
 
-def _validate_loopback_url(var_name: str, raw: str) -> None:
+def _validate_loopback_url(var_name: str, raw: str, *, allowed_host: str | None = None) -> None:
     """Validate that *raw* is an http:// URL whose host is loopback.
 
     Raises MisconfiguredEnvironmentError if the scheme is not 'http' or
@@ -152,7 +152,9 @@ def _validate_loopback_url(var_name: str, raw: str) -> None:
     (G18 no-leak invariant).
 
     A host is accepted as loopback if it equals 'localhost' OR if
-    ``ipaddress.ip_address(host).is_loopback`` is True.
+    ``ipaddress.ip_address(host).is_loopback`` is True. A non-empty
+    *allowed_host* is accepted as one extra host (exact, case-insensitive
+    match); it must come from its own setting, never from *raw*.
     """
     parsed = urlsplit(raw)
 
@@ -166,7 +168,8 @@ def _validate_loopback_url(var_name: str, raw: str) -> None:
 
     host = parsed.hostname or ""
 
-    is_loopback = host == "localhost"
+    # urlsplit().hostname is already lowercased.
+    is_loopback = host == "localhost" or bool(allowed_host and host == allowed_host.lower())
     if not is_loopback:
         try:
             is_loopback = ipaddress.ip_address(host).is_loopback
@@ -174,9 +177,14 @@ def _validate_loopback_url(var_name: str, raw: str) -> None:
             is_loopback = False
 
     if not is_loopback:
+        allowed_hint = (
+            ", or match LANGFUSE_ALLOWED_HOST where that applies"
+            if allowed_host is not None
+            else ""
+        )
         raise MisconfiguredEnvironmentError(
             f"Environment variable {var_name!r} must be a loopback URL "
-            f"(host must be 'localhost' or a loopback IP). "
+            f"(host must be 'localhost' or a loopback IP{allowed_hint}). "
             f"(Raw value omitted per G18 no-leak.)"
         )
 
@@ -459,8 +467,19 @@ def _parse_strict_bool(var_name: str, *, default: bool) -> bool:
 # is 127.0.0.1") implies loopback; the validator catches a non-loopback
 # misconfiguration at import time rather than letting it become an
 # SSRF surface. CWE-918.
+#
+# LANGFUSE_ALLOWED_HOST names one extra host (e.g. a tailnet host)
+# that LANGFUSE_BASE_URL may point at. It is set separately and never
+# derived from LANGFUSE_BASE_URL, or the guard would be vacuous. It does
+# not apply to LLM_OMLX_BASE_URL, which stays loopback-only. The scheme
+# stays http, so keys and spans travel unencrypted unless the link is: set
+# it only to a host on an encrypted private link (e.g. a Tailscale or
+# WireGuard tailnet address), never a public host.
+LANGFUSE_ALLOWED_HOST: str = os.environ.get("LANGFUSE_ALLOWED_HOST", "").strip()
 _LANGFUSE_BASE_URL_RAW: str = os.environ.get("LANGFUSE_BASE_URL", "http://localhost:3000")
-_validate_loopback_url("LANGFUSE_BASE_URL", _LANGFUSE_BASE_URL_RAW)
+_validate_loopback_url(
+    "LANGFUSE_BASE_URL", _LANGFUSE_BASE_URL_RAW, allowed_host=LANGFUSE_ALLOWED_HOST
+)
 LANGFUSE_BASE_URL: str = _LANGFUSE_BASE_URL_RAW
 
 # LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY: Basic-auth credentials for

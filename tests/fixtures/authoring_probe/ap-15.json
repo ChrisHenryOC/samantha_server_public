@@ -1,0 +1,19 @@
+{
+  "fixture_id": "AP-15",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-AP15, Synthetic",
+    "age": 55,
+    "sex": "F",
+    "specimen_type": "core_needle_biopsy",
+    "anatomic_site": "left breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 24.0,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "clinical_history": "Neoadjuvant therapy to be considered pending the results of this biopsy."
+  }
+}

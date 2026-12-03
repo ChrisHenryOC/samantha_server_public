@@ -1,0 +1,19 @@
+{
+  "fixture_id": "AP-08",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-AP08, Synthetic",
+    "age": 48,
+    "sex": "F",
+    "specimen_type": "excision",
+    "anatomic_site": "axillary lymph node",
+    "fixative": "formalin",
+    "fixation_time_hours": 24.0,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "clinical_history": "Axillary node positive at diagnosis; treated with chemotherapy before surgery, now targeted axillary dissection."
+  }
+}

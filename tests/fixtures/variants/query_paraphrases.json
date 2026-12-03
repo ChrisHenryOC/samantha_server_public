@@ -1,0 +1,147 @@
+[
+  {
+    "variant_of": "QR-001",
+    "source_query": "What orders are ready for grossing?",
+    "query": "Which cases are waiting to be grossed?"
+  },
+  {
+    "variant_of": "QR-002",
+    "source_query": "Which orders are currently going through sample prep?",
+    "query": "List the orders that are in sample preparation at the moment."
+  },
+  {
+    "variant_of": "QR-003",
+    "source_query": "What orders need H&E QC right now?",
+    "query": "Which orders are waiting on H&E quality control?"
+  },
+  {
+    "variant_of": "QR-004",
+    "source_query": "Which cases are waiting for the pathologist to review H&E slides?",
+    "query": "Which orders are awaiting pathologist review of their H&E slides?"
+  },
+  {
+    "variant_of": "QR-005",
+    "source_query": "Show me orders that are currently undergoing IHC staining.",
+    "query": "Which orders are in IHC staining at the moment?"
+  },
+  {
+    "variant_of": "QR-006",
+    "source_query": "Are any orders on hold right now?",
+    "query": "Which orders are on hold right now?"
+  },
+  {
+    "variant_of": "QR-007",
+    "source_query": "What cases are ready for the pathologist to sign out?",
+    "query": "Which cases are waiting on pathologist signout?"
+  },
+  {
+    "variant_of": "QR-008",
+    "source_query": "Are there any rush orders currently being processed?",
+    "query": "Which rush-priority orders are still actively in progress?"
+  },
+  {
+    "variant_of": "QR-009",
+    "source_query": "What's the next step for order ORD-901?",
+    "query": "What happens next for order ORD-901?"
+  },
+  {
+    "variant_of": "QR-010",
+    "source_query": "What's happening with order ORD-1002?",
+    "query": "What's the current status of order ORD-1002?"
+  },
+  {
+    "variant_of": "QR-011",
+    "source_query": "Is order ORD-1101 done?",
+    "query": "Has order ORD-1101 been completed?"
+  },
+  {
+    "variant_of": "QR-012",
+    "source_query": "What's blocking order ORD-1201?",
+    "query": "What's holding up order ORD-1201?"
+  },
+  {
+    "variant_of": "QR-013",
+    "source_query": "Where is order ORD-1302 in the workflow?",
+    "query": "What stage is order ORD-1302 at right now?"
+  },
+  {
+    "variant_of": "QR-014",
+    "source_query": "Has order ORD-1401 been rejected?",
+    "query": "Is order ORD-1401 marked as rejected?"
+  },
+  {
+    "variant_of": "QR-015",
+    "source_query": "Why is order ORD-1501 on hold at resulting?",
+    "query": "What is keeping order ORD-1501 in the resulting hold?"
+  },
+  {
+    "variant_of": "QR-016",
+    "source_query": "What flags are affecting order ORD-1603?",
+    "query": "What flags does order ORD-1603 have?"
+  },
+  {
+    "variant_of": "QR-017",
+    "source_query": "Can order ORD-1703 proceed to signout?",
+    "query": "Is order ORD-1703 clear to go to signout?"
+  },
+  {
+    "variant_of": "QR-018",
+    "source_query": "What needs to happen before order ORD-1804 can be released?",
+    "query": "What is still outstanding before order ORD-1804 can be released?"
+  },
+  {
+    "variant_of": "QR-019",
+    "source_query": "Why was HER2 testing rejected for order ORD-1905?",
+    "query": "What caused the HER2 test on order ORD-1905 to be rejected?"
+  },
+  {
+    "variant_of": "QR-020",
+    "source_query": "Which grossing orders should I do first?",
+    "query": "How should I prioritize the orders waiting for grossing?"
+  },
+  {
+    "variant_of": "QR-021",
+    "source_query": "Rank all orders currently on the IHC bench by urgency.",
+    "query": "List every order on the IHC bench, most urgent first."
+  },
+  {
+    "variant_of": "QR-022",
+    "source_query": "What are the next three pathology signouts?",
+    "query": "Which three cases should be signed out next?"
+  },
+  {
+    "variant_of": "QR-023",
+    "source_query": "Which orders failed the HER2 fixation time requirement?",
+    "query": "Which orders did not meet the HER2 fixation time requirement?"
+  },
+  {
+    "variant_of": "QR-024",
+    "source_query": "Do any orders need pathologist attention right now?",
+    "query": "Which orders currently need a pathologist to act on them?"
+  },
+  {
+    "variant_of": "QR-025",
+    "source_query": "Which orders have flags or issues that need resolution?",
+    "query": "Which orders have open flags or problems that someone needs to resolve?"
+  },
+  {
+    "variant_of": "QR-026",
+    "source_query": "Which orders are in administrative-hold states?",
+    "query": "Which orders are sitting in an administrative hold?"
+  },
+  {
+    "variant_of": "QR-027",
+    "source_query": "Which orders are waiting on external results?",
+    "query": "Which orders are pending results from an outside lab?"
+  },
+  {
+    "variant_of": "QR-028",
+    "source_query": "What orders are ready for grossing?",
+    "query": "Are there any orders ready for grossing?"
+  },
+  {
+    "variant_of": "QR-029",
+    "source_query": "Is billing complete for ORD-291?",
+    "query": "Has billing been finalized for ORD-291?"
+  }
+]

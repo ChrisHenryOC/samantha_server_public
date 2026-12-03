@@ -1,0 +1,20 @@
+{
+  "fixture_id": "DW-S04",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWS04, Synthetic",
+    "age": 77,
+    "sex": "F",
+    "specimen_type": "core_biopsy",
+    "anatomic_site": "left axillary lymph node",
+    "fixative": "formalin",
+    "fixation_time_hours": 72.0,
+    "ordered_tests": [
+      "ER",
+      "PR",
+      "HER2"
+    ],
+    "priority": "routine",
+    "billing_info_present": true
+  }
+}

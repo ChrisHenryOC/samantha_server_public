@@ -5,7 +5,7 @@ tools: Glob, Grep, Read, Write, TodoWrite
 model: haiku
 ---
 
-Type design specialist. See `_base-reviewer.md` for shared context and output format.
+Type design specialist. First Read `.claude/agents/_base-reviewer.md` in full before reviewing: its Review Process (including reading the changed functions' callers and callees) and its Structured findings section are both mandatory, and searching it for one section is not enough.
 
 ## Focus Areas
 
@@ -38,7 +38,7 @@ Type design specialist. See `_base-reviewer.md` for shared context and output fo
 
 **Project-Specific Patterns:**
 
-- `WorkflowState` enum covers all valid states per the state machine spec
-- `Rule` and `RuleMatch` types enforce that rule IDs and trigger conditions are well-typed
-- `Decision` type ensures `next_state`, `applied_rules`, `flags`, and `reasoning` are all present
+- Workflow states are checked against `VALID_STATES` (`samantha_server/models/context.py`), never free strings
+- Rule specs (`samantha_server/rules/spec.py`) validate at load, so a malformed rule fails before it can match
+- `EngineDecision` (`samantha_server/engine/decision.py`) stays frozen and typed; each decision-trace variant is discriminated by its own `kind` Literal
 - Scenario ground truth types enforce valid state transitions at construction

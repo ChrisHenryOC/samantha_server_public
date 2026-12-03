@@ -1,0 +1,18 @@
+{
+  "fixture_id": "PS-S19",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS19, Synthetic",
+    "age": 73,
+    "sex": "F",
+    "specimen_type": "Pap_Smear",
+    "anatomic_site": "left axillary lymph node",
+    "fixative": "10% neutral buffered formalin",
+    "ordered_tests": [
+      "PR",
+      "Ki-67"
+    ],
+    "priority": "rush",
+    "billing_info_present": true
+  }
+}

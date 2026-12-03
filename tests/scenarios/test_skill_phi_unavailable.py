@@ -23,6 +23,7 @@ import pytest
 
 from samantha_server.errors import PHIBoundaryError
 from samantha_server.skills.loader import SkillLoaderError
+from tests.llm.query_response_helpers import free_answer_json, order_row
 
 # ---------------------------------------------------------------------------
 # Helpers (mirror test_llm_unavailable.py patterns)
@@ -53,7 +54,7 @@ def _write_query_scenario(tmp_path: Path, scenario_id: str) -> None:
                 "event_type": "clinical_query",
                 "event_data": {
                     "query": "What orders are pending?",
-                    "orders": [],
+                    "orders": [order_row("ORD-287-001")],
                     "scenario_id": scenario_id,
                 },
                 "expected_output": {
@@ -304,7 +305,7 @@ class TestSlice2QuerySkillUnavailable:
         stub = MagicMock()
         stub.model_id = "stub-model"
         stub.complete_json.return_value = LLMResponse(
-            text='{"answer_type": "order_list", "order_ids": ["ORD-287-001"]}',
+            text=free_answer_json("order_list", ["ORD-287-001"]),
             input_tokens=10,
             output_tokens=5,
             model_id="stub-model",

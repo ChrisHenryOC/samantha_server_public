@@ -1,10 +1,13 @@
 """LLM output schema definitions for structured JSON output.
 
-QueryResponseV1: Pydantic v2 model for the query-routing JSON response.
-QUERY_RESPONSE_V1_JSON_SCHEMA: dict suitable for passing as the
+QueryResponseV2: Pydantic v2 model for the query-routing JSON response:
+    `reasoning`, then a typed `operation` (a plain union of the query operations
+    and the `free_answer` fallback).
+QUERY_RESPONSE_V2_JSON_SCHEMA: dict suitable for passing as the
     response_format.json_schema.schema value to /v1/chat/completions.
     Post-processed to add additionalProperties=False and required at
-    root and $defs levels — required for strict-mode enforcement.
+    root and $defs levels — required for strict-mode enforcement. Its
+    `required` lists keep property declaration order (design record D1).
 
 PHI boundary: the `reasoning` and `caveats` fields are LLM-generated
 (not PHI). Length caps enforce the schema contract: reasoning <= 800
@@ -16,6 +19,13 @@ from __future__ import annotations
 from typing import Annotated, Any, Final, Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from samantha_server.models.query_operations import (
+    CannotAnswer,
+    ListOrders,
+    OrderStatus,
+    RankOrders,
+)
 
 # Single source of truth for the answer_type enumeration (review Cluster B).
 # ANSWER_TYPES is the runtime tuple; AnswerType is the TypeAlias for annotations.
@@ -33,50 +43,9 @@ def _coerce_order_ids(v: object) -> object:
     return v
 
 
-class QueryResponseV1(BaseModel, frozen=True):
-    """Structured JSON response for the clinical query routing path.
-
-    Field declaration order is load-bearing: `reasoning` is declared before
-    `order_ids` so JSON-mode left-to-right emission writes the rationale before
-    committing the ranked sequence. See
-    `test_query_response_v1_properties_order_reasoning_before_order_ids` for
-    the pinned invariant.
-
-    answer_type:
-        "order_list"       — question asks which orders; list specific IDs.
-        "order_status"     — query asks about ONE specific order (named by order_id);
-                             order_ids contains that subject; the answer lives in reasoning.
-        "no_orders"        — answerable but no orders satisfy the query.
-        "uncertain"        — context insufficient; put reason in reasoning.
-        "prioritized_list" — query asks for ranked/sorted orders (e.g., "top N", "in
-                             priority order"); order_ids is the ranked sequence (position
-                             matters); first item is highest priority.
-    reasoning:
-        LLM-generated; <= 800 chars (; raised from 500 to accommodate
-        5-item prioritized_list rankings — observed high-water mark 526 chars
-        on QR-020 against gemma-4-26B); cite scenario IDs here (e.g. ACC-001).
-    order_ids:
-        Tuple of order ID strings. Empty when answer_type == "no_orders" or "uncertain".
-        For order_list: orders matching the filter.
-        For order_status: a single-element list containing the subject order_id.
-        For prioritized_list: ranked sequence (position-sensitive); index 0 is highest
-            priority.
-        Bounded: at most 32 items, each item at most 64 characters.
-    caveats:
-        LLM-generated; <= 200 chars; may be empty.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    answer_type: AnswerType
-    reasoning: str = Field(default="", max_length=800)
-    order_ids: Annotated[
-        tuple[Annotated[str, Field(max_length=64)], ...], Field(max_length=32)
-    ] = ()
-    caveats: str = Field(default="", max_length=200)
-
-
-def _make_strict_schema(schema: dict[str, Any]) -> dict[str, Any]:
+def _make_strict_schema(
+    schema: dict[str, Any], *, declaration_order: bool = False
+) -> dict[str, Any]:
     """Post-process a Pydantic JSON schema to add strict-mode fields.
 
     Pydantic v2 does not always emit additionalProperties=False or a
@@ -89,6 +58,12 @@ def _make_strict_schema(schema: dict[str, Any]) -> dict[str, Any]:
     are NOT recursed into — only the $defs path is processed. The
     required list at each processed level is set to sorted(properties.keys()),
     which is correct for any extra="forbid" model regardless of field name.
+
+    ``declaration_order=True`` keeps the property declaration order instead
+    (QueryResponseV2, design record D1): a grammar that orders keys by
+    ``required`` must write ``reasoning`` before ``operation``. Schemas that
+    already exist keep the sorted default so their ``json_schema_digest`` does
+    not move.
     """
     result = dict(schema)
 
@@ -98,17 +73,56 @@ def _make_strict_schema(schema: dict[str, Any]) -> dict[str, Any]:
     # Set required to all property keys (sorted for determinism).
     # Correct for any extra="forbid" Pydantic model; avoids hard-coding field names.
     if "properties" in result:
-        result["required"] = sorted(result["properties"].keys())
+        keys = result["properties"].keys()
+        result["required"] = list(keys) if declaration_order else sorted(keys)
 
     # Recursively fix $defs sub-schemas.
     if "$defs" in result:
-        result["$defs"] = {k: _make_strict_schema(v) for k, v in result["$defs"].items()}
+        result["$defs"] = {
+            k: _make_strict_schema(v, declaration_order=declaration_order)
+            for k, v in result["$defs"].items()
+        }
 
     return result
 
 
-QUERY_RESPONSE_V1_JSON_SCHEMA: dict[str, Any] = _make_strict_schema(
-    QueryResponseV1.model_json_schema()
+class FreeAnswer(BaseModel, frozen=True):
+    """The fallback operation: today's answer shape, for questions no operation fits.
+
+    ``answer_type`` and ``order_ids`` are the model's own (design record D9, last
+    row). Every field is required: the wire is strict, so a backend that does not
+    enforce ``required`` is caught as a schema violation instead of defaulting.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["free_answer"]
+    answer_type: AnswerType
+    order_ids: Annotated[tuple[Annotated[str, Field(max_length=64)], ...], Field(max_length=32)]
+    caveats: str = Field(max_length=200)
+
+
+QueryOperation: TypeAlias = ListOrders | RankOrders | OrderStatus | CannotAnswer | FreeAnswer  # noqa: UP040
+
+
+class QueryResponseV2(BaseModel, frozen=True):
+    """Structured JSON response for the clinical query path (design record D1).
+
+    ``reasoning`` is declared first so the model writes it before it commits to
+    an operation. ``operation`` is a plain union, not a discriminated one: the
+    discriminator form emits ``oneOf`` plus an OpenAPI ``discriminator`` keyword
+    that a grammar compiler may reject. Each ``op`` literal keeps the variants
+    disjoint.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    reasoning: str = Field(max_length=800)
+    operation: QueryOperation
+
+
+QUERY_RESPONSE_V2_JSON_SCHEMA: dict[str, Any] = _make_strict_schema(
+    QueryResponseV2.model_json_schema(), declaration_order=True
 )
 
 
@@ -139,8 +153,10 @@ SPECIMEN_REVIEW_RESPONSE_V1_JSON_SCHEMA: dict[str, Any] = _make_strict_schema(
 __all__ = [
     "ANSWER_TYPES",
     "AnswerType",
-    "QUERY_RESPONSE_V1_JSON_SCHEMA",
-    "QueryResponseV1",
+    "FreeAnswer",
+    "QUERY_RESPONSE_V2_JSON_SCHEMA",
+    "QueryOperation",
+    "QueryResponseV2",
     "SPECIMEN_REVIEW_RESPONSE_V1_JSON_SCHEMA",
     "SpecimenReviewResponseV1",
     "_make_strict_schema",

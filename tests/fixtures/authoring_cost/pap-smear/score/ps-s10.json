@@ -1,0 +1,19 @@
+{
+  "fixture_id": "PS-S10",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS10, Synthetic",
+    "age": 74,
+    "sex": "M",
+    "specimen_type": "pap-smear",
+    "anatomic_site": "left breast, upper outer quadrant",
+    "fixative": "10% neutral buffered formalin",
+    "fixation_time_hours": 24.0,
+    "ordered_tests": [
+      "H&E",
+      "Ki-67"
+    ],
+    "priority": "routine",
+    "billing_info_present": true
+  }
+}

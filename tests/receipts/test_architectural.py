@@ -20,6 +20,7 @@ from hypothesis import strategies as st
 
 from samantha_server.models.context import Event, Order, SpecimenContext
 from samantha_server.receipts.signing import SignedReceipt
+from tests.llm.query_response_helpers import free_answer_json
 from tests.llm.specimen_review_helpers import (
     make_mock_llm_review_client as _make_mock_llm_review_client,
 )
@@ -117,6 +118,7 @@ def _make_dispatch_event_deps(
         "llm_client": llm,
         "skills_index": skills,
         "rule_index": RuleIndex([]),
+        "rule_failed_catalog": {},
     }
 
 
@@ -163,7 +165,7 @@ def test_dispatch_event_clinical_query_path_fires_receipt_writer() -> None:
         latency_us=500,
     )
     mock_llm.complete_json.return_value = LLMResponse(
-        text='{"answer_type":"no_orders","order_ids":[],"reasoning":"","caveats":""}',
+        text=free_answer_json("no_orders"),
         input_tokens=5,
         output_tokens=3,
         model_id="test-model",
@@ -270,7 +272,7 @@ def test_dispatch_event_skill_loader_error_fires_receipt_writer() -> None:
 
 
 def _make_pending_llm_review_ctx(
-    *, age: int = 45, specimen_type: str = "frozen_section"
+    *, age: int = 45, specimen_type: str = "intraoperative_consult"
 ) -> SpecimenContext:
     """Build a PENDING_LLM_REVIEW context for architectural receipt tests."""
     return SpecimenContext(

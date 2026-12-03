@@ -1,0 +1,18 @@
+{
+  "fixture_id": "HC-S14",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-HCS14, Synthetic",
+    "age": 73,
+    "sex": "F",
+    "specimen_type": "core biopsy",
+    "anatomic_site": "left axillary lymph node",
+    "fixative": "formalin",
+    "fixation_time_hours": 3.0,
+    "ordered_tests": [
+      "HER2"
+    ],
+    "priority": "stat",
+    "billing_info_present": true
+  }
+}

@@ -383,6 +383,22 @@ def test_get_commit_sha_falls_back_logs_unexpected(
     assert any("Unexpected error" in rec.message for rec in caplog.records)
 
 
+def test_get_commit_sha_inherits_process_environment() -> None:
+    """(R5): the credential no longer lives in os.environ, so there is
+    nothing to strip; git is spawned with the inherited environment."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from samantha_server.api.health import get_commit_sha
+
+    completed = SimpleNamespace(returncode=0, stdout="abc123\n")
+    with patch("samantha_server.api.health.subprocess.run", return_value=completed) as run:
+        sha = get_commit_sha()
+
+    assert sha == "abc123"
+    assert "env" not in run.call_args.kwargs
+
+
 # ---------------------------------------------------------------------------
 # /readyz — Step 2: queue load-bearing check
 # ---------------------------------------------------------------------------

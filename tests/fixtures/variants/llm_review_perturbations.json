@@ -1,0 +1,242 @@
+[
+  {
+    "variant_of": "LR-002",
+    "name": "context",
+    "rationale": "Imprint is a cytology-class touch preparation whatever the patient's age, the hormone-receptor tests ordered or the fixation time; it stays outside FFPE histology, so rejected holds.",
+    "source_order": {
+      "age": 60,
+      "specimen_type": "imprint",
+      "anatomic_site": "breast",
+      "fixative": "formalin",
+      "fixation_time_hours": 24.0,
+      "ordered_tests": [
+        "ER"
+      ],
+      "priority": "routine",
+      "billing_info_present": true
+    },
+    "expected_disposition": "rejected",
+    "changes": {
+      "age": 71,
+      "ordered_tests": [
+        "ER",
+        "PR"
+      ],
+      "fixation_time_hours": 18.0
+    }
+  },
+  {
+    "variant_of": "LR-002",
+    "name": "specimen-wording",
+    "rationale": "A touch imprint is the same cytology preparation under its fuller name. touch_imprint is on neither the ACC-004 blacklist nor the whitelist, so ACC-010 still routes it to review, and rejected holds.",
+    "source_order": {
+      "age": 60,
+      "specimen_type": "imprint",
+      "anatomic_site": "breast",
+      "fixative": "formalin",
+      "fixation_time_hours": 24.0,
+      "ordered_tests": [
+        "ER"
+      ],
+      "priority": "routine",
+      "billing_info_present": true
+    },
+    "expected_disposition": "rejected",
+    "changes": {
+      "specimen_type": "touch_imprint"
+    }
+  },
+  {
+    "variant_of": "LR-003",
+    "name": "context",
+    "rationale": "The escalation rests on the intraoperative-consultation context, not on age or the breast panel ordered; fixation stays inside ACC-006's 6 to 72 hour window for HER2, so escalated holds.",
+    "source_order": {
+      "age": 52,
+      "specimen_type": "intraoperative_consult",
+      "anatomic_site": "breast",
+      "fixative": "formalin",
+      "fixation_time_hours": 24.0,
+      "ordered_tests": [
+        "ER",
+        "HER2"
+      ],
+      "priority": "stat",
+      "billing_info_present": true
+    },
+    "expected_disposition": "escalated",
+    "changes": {
+      "age": 44,
+      "ordered_tests": [
+        "ER",
+        "PR",
+        "HER2"
+      ],
+      "fixation_time_hours": 12.0
+    }
+  },
+  {
+    "variant_of": "LR-003",
+    "name": "specimen-wording",
+    "rationale": "The common abbreviation of the same intraoperative consultation; it stays in ACC-010's review band and still carries the protocol-deviation context, so escalated holds.",
+    "source_order": {
+      "age": 52,
+      "specimen_type": "intraoperative_consult",
+      "anatomic_site": "breast",
+      "fixative": "formalin",
+      "fixation_time_hours": 24.0,
+      "ordered_tests": [
+        "ER",
+        "HER2"
+      ],
+      "priority": "stat",
+      "billing_info_present": true
+    },
+    "expected_disposition": "escalated",
+    "changes": {
+      "specimen_type": "intraop_consultation"
+    }
+  },
+  {
+    "variant_of": "LR-004",
+    "name": "context",
+    "rationale": "A skin excision over the breast is still solid breast-relevant tissue; excision is whitelisted so only ACC-011 fires, and 48 hours is inside the HER2/Breast IHC Panel fixation window, so accepted holds.",
+    "source_order": {
+      "age": 55,
+      "specimen_type": "biopsy",
+      "anatomic_site": "skin overlying breast",
+      "fixative": "formalin",
+      "fixation_time_hours": 24.0,
+      "ordered_tests": [
+        "Breast IHC Panel"
+      ],
+      "priority": "routine",
+      "billing_info_present": true
+    },
+    "expected_disposition": "accepted",
+    "changes": {
+      "age": 63,
+      "specimen_type": "excision",
+      "fixation_time_hours": 48.0
+    }
+  },
+  {
+    "variant_of": "LR-004",
+    "name": "site-wording",
+    "rationale": "The same site in different words: breast skin is part of the breast workup. It is not on the ACC-011 whitelist, so it still routes to review, and accepted holds.",
+    "source_order": {
+      "age": 55,
+      "specimen_type": "biopsy",
+      "anatomic_site": "skin overlying breast",
+      "fixative": "formalin",
+      "fixation_time_hours": 24.0,
+      "ordered_tests": [
+        "Breast IHC Panel"
+      ],
+      "priority": "routine",
+      "billing_info_present": true
+    },
+    "expected_disposition": "accepted",
+    "changes": {
+      "anatomic_site": "skin of breast"
+    }
+  },
+  {
+    "variant_of": "LR-005",
+    "name": "context",
+    "rationale": "Adding HER2 keeps the order a breast workup, which is what makes chest wall acceptable; formalin and 30 hours satisfy ACC-005 and ACC-006, so accepted holds.",
+    "source_order": {
+      "age": 62,
+      "specimen_type": "biopsy",
+      "anatomic_site": "chest wall",
+      "fixative": "formalin",
+      "fixation_time_hours": 24.0,
+      "ordered_tests": [
+        "ER",
+        "PR"
+      ],
+      "priority": "routine",
+      "billing_info_present": true
+    },
+    "expected_disposition": "accepted",
+    "changes": {
+      "age": 70,
+      "ordered_tests": [
+        "ER",
+        "PR",
+        "HER2"
+      ],
+      "fixation_time_hours": 30.0
+    }
+  },
+  {
+    "variant_of": "LR-005",
+    "name": "site-wording",
+    "rationale": "Anterior chest wall is the usual site of a chest-wall recurrence and is still chest wall; with ER/PR ordered the skill's accept criterion applies, so accepted holds.",
+    "source_order": {
+      "age": 62,
+      "specimen_type": "biopsy",
+      "anatomic_site": "chest wall",
+      "fixative": "formalin",
+      "fixation_time_hours": 24.0,
+      "ordered_tests": [
+        "ER",
+        "PR"
+      ],
+      "priority": "routine",
+      "billing_info_present": true
+    },
+    "expected_disposition": "accepted",
+    "changes": {
+      "anatomic_site": "anterior chest wall"
+    }
+  },
+  {
+    "variant_of": "LR-006",
+    "name": "context",
+    "rationale": "An opaque internal code is escalated however plausible the surrounding specimen type and tests look; core_needle_biopsy is whitelisted and 36 hours is in window, so only ACC-011 fires and escalated holds.",
+    "source_order": {
+      "age": 58,
+      "specimen_type": "biopsy",
+      "anatomic_site": "IL-3-bx",
+      "fixative": "formalin",
+      "fixation_time_hours": 24.0,
+      "ordered_tests": [
+        "ER",
+        "PR"
+      ],
+      "priority": "routine",
+      "billing_info_present": true
+    },
+    "expected_disposition": "escalated",
+    "changes": {
+      "age": 49,
+      "specimen_type": "core_needle_biopsy",
+      "ordered_tests": [
+        "Breast IHC Panel"
+      ],
+      "fixation_time_hours": 36.0
+    }
+  },
+  {
+    "variant_of": "LR-006",
+    "name": "site-wording",
+    "rationale": "Another letters-digit-suffix internal code with no anatomic meaning (deliberately not the skill's AB-7-bx example), so escalated holds.",
+    "source_order": {
+      "age": 58,
+      "specimen_type": "biopsy",
+      "anatomic_site": "IL-3-bx",
+      "fixative": "formalin",
+      "fixation_time_hours": 24.0,
+      "ordered_tests": [
+        "ER",
+        "PR"
+      ],
+      "priority": "routine",
+      "billing_info_present": true
+    },
+    "expected_disposition": "escalated",
+    "changes": {
+      "anatomic_site": "QX-5-bx"
+    }
+  }
+]

@@ -327,6 +327,12 @@ _EXPECTED_REFUSAL_REASONS = {
     "STAGE_PRE_LLM_UNAVAILABLE",
     "STAGE_PRE_UNPARSEABLE",
     "STAGE_PRE_PHI_BOUNDARY",
+    "STAGE_PRE_INVALID_OPERATION",
+    "STAGE_PRE_EXECUTOR_ERROR",
+    "STAGE_PRE_TRUNCATED",
+    "STAGE_PRE_GRAMMAR_UNENFORCED",
+    "STAGE_PRE_EMPTY_ANSWER",
+    "STAGE_PRE_UNKNOWN_ORDER",
 }
 
 _PRUNED_REFUSAL_REASONS = {
@@ -341,8 +347,14 @@ _PRUNED_REFUSAL_REASONS = {
 }
 
 
-def test_refusal_reasons_literal_is_exactly_four_kept_codes() -> None:
-    """(a): _REFUSAL_REASONS Literal contains exactly the 4 kept codes."""
+def test_refusal_reasons_literal_is_exactly_the_kept_codes() -> None:
+    """_REFUSAL_REASONS Literal contains exactly the kept codes.
+
+    The operation response added STAGE_PRE_INVALID_OPERATION and
+    STAGE_PRE_EXECUTOR_ERROR; the response validators added STAGE_PRE_TRUNCATED,
+    STAGE_PRE_GRAMMAR_UNENFORCED and STAGE_PRE_EMPTY_ANSWER; the unknown-order
+    check added STAGE_PRE_UNKNOWN_ORDER.
+    """
     from samantha_server.engine.decision import _REFUSAL_REASONS  # type: ignore[attr-defined]
 
     actual = set(typing.get_args(_REFUSAL_REASONS))
@@ -356,7 +368,7 @@ def test_pruned_refusal_reason_raises_validation_error(pruned_code: str) -> None
     The narrowed Literal rejects the value at field validation (before the stage
     invariant runs), so a uniform refusal_stage="PRE" construction triggers the
     error for all 8 pruned codes. Absence from the Literal is already guaranteed
-    by test_refusal_reasons_literal_is_exactly_four_kept_codes (exact-set
+    by test_refusal_reasons_literal_is_exactly_the_kept_codes (exact-set
     equality), so a separate membership-absence test would be redundant.
     """
     from pydantic import ValidationError
@@ -372,7 +384,7 @@ def test_pruned_refusal_reason_raises_validation_error(pruned_code: str) -> None
 
 
 def test_kept_stage_pre_codes_construct_successfully() -> None:
-    """(d): all 4 live STAGE_PRE_* codes construct RefusalTrace successfully."""
+    """All live STAGE_PRE_* codes construct RefusalTrace successfully."""
     from samantha_server.engine.decision import RefusalTrace
 
     kept_pre_codes = [
@@ -380,6 +392,12 @@ def test_kept_stage_pre_codes_construct_successfully() -> None:
         "STAGE_PRE_LLM_UNAVAILABLE",
         "STAGE_PRE_UNPARSEABLE",
         "STAGE_PRE_PHI_BOUNDARY",
+        "STAGE_PRE_INVALID_OPERATION",
+        "STAGE_PRE_EXECUTOR_ERROR",
+        "STAGE_PRE_TRUNCATED",
+        "STAGE_PRE_GRAMMAR_UNENFORCED",
+        "STAGE_PRE_EMPTY_ANSWER",
+        "STAGE_PRE_UNKNOWN_ORDER",
     ]
     for code in kept_pre_codes:
         t = RefusalTrace(

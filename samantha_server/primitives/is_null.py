@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel
 
-from samantha_server.models import SpecimenContext
+from samantha_server.models import FieldSource
 from samantha_server.primitives.trace import PrimitiveTrace
 
 
@@ -11,10 +11,10 @@ class IsNull(BaseModel, frozen=True):
 
     field: str
 
-    def evaluate(self, ctx: SpecimenContext) -> bool:
+    def evaluate(self, ctx: FieldSource) -> bool:
         return ctx.field(self.field) is None
 
-    def trace(self, ctx: SpecimenContext) -> PrimitiveTrace:
+    def trace(self, ctx: FieldSource) -> PrimitiveTrace:
         actual = ctx.field(self.field)
         return PrimitiveTrace(
             primitive="IsNull",

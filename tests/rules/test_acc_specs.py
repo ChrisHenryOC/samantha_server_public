@@ -145,6 +145,7 @@ class TestAcc008Resolution:
                 "brushing",
                 "washing",
                 "swab",
+                "frozen_section",
             }
         )
 
@@ -294,12 +295,13 @@ class TestAcc008EvaluateBehavior:
             "brushing",
             "washing",
             "swab",
+            "frozen_section",
         ],
     )
-    def test_acc004_blacklist_rejects_each_cytology_value(
+    def test_acc004_blacklist_rejects_each_unacceptable_value(
         self, acc_specs: list[RuleSpec], blacklist_value: str
     ) -> None:
-        """Every cytology-class entry in the blacklist must trigger ACC-004.
+        """Every unacceptable specimen type in the blacklist must trigger ACC-004.
 
         Includes FNA (uppercase data value — canonicalized at comparison time),
         cytospin, and swab. The rule spec contains only lowercase 'fna';
@@ -323,7 +325,7 @@ class TestAcc008EvaluateBehavior:
         """ACC-004 does not fire for unrecognized specimen types.
 
         Unrecognized specimen types (typo, new procedure, vendor-specific
-        name) are not on the cytology blacklist, so ACC-004 evaluates False.
+        name) are not on the unacceptable-specimen blacklist, so ACC-004 evaluates False.
         its ACC-010 rule now catches these via the fall-through predicate
         and routes them to PENDING_LLM_REVIEW instead of ACCEPTING via ACC-008.
         """
@@ -488,7 +490,7 @@ class TestAcc008EvaluateBehavior:
         self, acc_specs: list[RuleSpec]
     ) -> None:
         """ACC-004 does NOT fire when specimen_type is None — null is not on
-        the cytology blacklist (`InEnum` returns False on None). ACC-010 is
+        the unacceptable-specimen blacklist (`InEnum` returns False on None). ACC-010 is
         the rule that owns the null/unknown specimen path.
         """
         acc004 = next(s for s in acc_specs if s.rule_id == "ACC-004")
@@ -700,6 +702,7 @@ _ACC_004_BLACKLIST = frozenset(
         "brushing",
         "washing",
         "swab",
+        "frozen_section",
     }
 )
 
@@ -744,13 +747,31 @@ def _make_acc010_ctx(specimen_type: str) -> SpecimenContext:
     )
 
 
+class TestAcc004FrozenSection:
+    """— frozen_section is an unacceptable specimen type, rejected deterministically."""
+
+    def test_acc004_fires_on_frozen_section(self, acc_specs: list[RuleSpec]) -> None:
+        acc004 = next(s for s in acc_specs if s.rule_id == "ACC-004")
+        assert acc004.when.evaluate(_make_acc010_ctx("frozen_section")) is True
+
+    def test_acc010_does_not_fire_on_frozen_section(self, acc_specs: list[RuleSpec]) -> None:
+        acc010 = next(s for s in acc_specs if s.rule_id == "ACC-010")
+        assert acc010.when.evaluate(_make_acc010_ctx("frozen_section")) is False
+
+    def test_acc004_outcome_is_rejected_unacceptable_specimen_type(
+        self, acc_specs: list[RuleSpec]
+    ) -> None:
+        acc004 = next(s for s in acc_specs if s.rule_id == "ACC-004")
+        assert acc004.action.outcome == "rejected_unacceptable_specimen_type"
+
+
 class TestAcc010:
     """Slice 2 — ACC-010 (PROCEED → PENDING_LLM_REVIEW) behavioral tests."""
 
     def test_acc010_fires_on_unrecognized_specimen_type(self, acc_specs: list[RuleSpec]) -> None:
         """ACC-010 must fire on a specimen_type not in either list."""
         acc010 = next(s for s in acc_specs if s.rule_id == "ACC-010")
-        ctx = _make_acc010_ctx("frozen_section")
+        ctx = _make_acc010_ctx("intraoperative_consult")
         assert acc010.when.evaluate(ctx) is True
 
     @pytest.mark.parametrize("whitelist_value", sorted(_ACC_010_WHITELIST))
@@ -864,10 +885,10 @@ class TestAcc008WithAcc010:
     def test_acc008_does_not_fire_on_unrecognized_specimen_type_after_acc010(
         self, acc_specs: list[RuleSpec]
     ) -> None:
-        """After ACC-010 is added to ACC-008's exclusion set, 'frozen_section'
+        """After ACC-010 is added to ACC-008's exclusion set, 'intraoperative_consult'
         must not trigger ACC-008."""
         acc008 = next(s for s in acc_specs if s.rule_id == "ACC-008")
-        ctx = _make_acc010_ctx("frozen_section")
+        ctx = _make_acc010_ctx("intraoperative_consult")
         assert acc008.when.evaluate(ctx) is False
 
     def test_acc008_excludes_every_other_acc_rule_including_acc010(

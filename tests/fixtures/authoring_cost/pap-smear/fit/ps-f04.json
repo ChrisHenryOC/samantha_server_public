@@ -1,0 +1,18 @@
+{
+  "fixture_id": "PS-F04",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSF04, Synthetic",
+    "age": 35,
+    "sex": "M",
+    "specimen_type": "lumpectomy",
+    "anatomic_site": "right breast",
+    "fixative": "10% neutral buffered formalin",
+    "fixation_time_hours": 48.0,
+    "ordered_tests": [
+      "ER"
+    ],
+    "priority": "stat",
+    "billing_info_present": true
+  }
+}

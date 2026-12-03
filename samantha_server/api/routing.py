@@ -57,6 +57,7 @@ from samantha_server.observability.counters import CounterRegistry
 from samantha_server.queue.priority import EventPriority
 from samantha_server.receipts.signing import SignedReceipt
 from samantha_server.rules.loader import RuleIndex
+from samantha_server.rules.query_executor import CatalogEntry
 from samantha_server.skills.loader import SkillSpec
 
 _log = logging.getLogger(__name__)
@@ -80,6 +81,7 @@ async def dispatch_event(
     llm_client: LLMClient,
     skills_index: Mapping[str, SkillSpec],
     rule_index: RuleIndex,
+    rule_failed_catalog: Mapping[str, CatalogEntry] | None,
     prompt_timestamp: str | None = None,
 ) -> tuple[EngineDecision, EventDispatchContext, SignedReceipt]:
     """Route *ctx* to the appropriate handler and emit a signed receipt.
@@ -106,6 +108,11 @@ async def dispatch_event(
         Mapping of skill_name → SkillSpec.
     rule_index:
         Loaded RuleIndex for deterministic dispatch.
+    rule_failed_catalog:
+        The startup-built ``rule_failed`` catalog (design D5), forwarded to
+        the query handler. Required, with no default, so a caller cannot
+        forget it; ``None`` (or an empty mapping) makes ``rule_failed``
+        unavailable there.
 
     Returns
     -------
@@ -148,6 +155,7 @@ async def dispatch_event(
                 skills_index,
                 prompt_timestamp=prompt_timestamp,
                 counters=counters,
+                rule_failed_catalog=rule_failed_catalog,
             )
         else:
             # Deterministic path: run the dispatcher gate then evaluate.

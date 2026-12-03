@@ -1,0 +1,19 @@
+{
+  "fixture_id": "PS-F11",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSF11, Synthetic",
+    "age": 85,
+    "sex": "F",
+    "specimen_type": "biopsy",
+    "anatomic_site": "right breast",
+    "fixative": "alcohol",
+    "fixation_time_hours": 72.0,
+    "ordered_tests": [
+      "PR",
+      "Ki-67"
+    ],
+    "priority": "rush",
+    "billing_info_present": true
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "fixture_id": "HC-F10",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-HCF10, Synthetic",
+    "age": 88,
+    "sex": "F",
+    "specimen_type": "core_biopsy",
+    "anatomic_site": "right breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 5.0,
+    "ordered_tests": [
+      "HER2 FISH"
+    ],
+    "priority": "rush",
+    "billing_info_present": true
+  }
+}

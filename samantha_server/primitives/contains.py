@@ -6,7 +6,7 @@ from typing import Any
 from pydantic import BaseModel, PrivateAttr, model_validator
 
 from samantha_server.canonicalization import canonicalize
-from samantha_server.models import SpecimenContext
+from samantha_server.models import FieldSource
 from samantha_server.primitives._cache import set_cached
 from samantha_server.primitives.trace import PrimitiveTrace
 
@@ -34,7 +34,7 @@ class Contains(BaseModel, frozen=True):
             set_cached(self, "_canonical_value", canonicalize(self.field, self.value).canonical)
         return self
 
-    def evaluate(self, ctx: SpecimenContext) -> bool:
+    def evaluate(self, ctx: FieldSource) -> bool:
         collection = ctx.field(self.field)
         if collection is None or isinstance(collection, (str, bytes)):
             return False
@@ -60,7 +60,7 @@ class Contains(BaseModel, frozen=True):
         except TypeError:
             return False
 
-    def trace(self, ctx: SpecimenContext) -> PrimitiveTrace:
+    def trace(self, ctx: FieldSource) -> PrimitiveTrace:
         actual = ctx.field(self.field)
         return PrimitiveTrace(
             primitive="Contains",

@@ -1,0 +1,20 @@
+{
+  "fixture_id": "DW-S11",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWS11, Synthetic",
+    "age": 87,
+    "sex": "M",
+    "specimen_type": "mastectomy",
+    "anatomic_site": "left axillary lymph node",
+    "fixative": "formalin",
+    "fixation_time_hours": 48.01,
+    "ordered_tests": [
+      "H&E",
+      "HER2"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "decalcified": true
+  }
+}

@@ -1,4 +1,7 @@
 {
+  "permissions": {
+    "allow": ["Bash(gh pr merge:*)"]
+  },
   "hooks": {
     "PostToolUse": [
       {
@@ -23,8 +26,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pre-commit-tests.sh",
-            "timeout": 120
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pre-commit-checks.sh",
+            "timeout": 180
           }
         ]
       }

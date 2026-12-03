@@ -43,6 +43,7 @@ import json
 import os
 import sys
 import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -426,9 +427,18 @@ def probe_langfuse_surface_check(
         print("skipping. (Expected on hosts without a local Langfuse; not an error.)")
         return True
 
+    # Langfuse v4: Observations API v2 (v1 404s). v2 omits field groups not
+    # requested, and Langfuse asks callers to bound the time window.
+    window_start = datetime.now(UTC) - timedelta(hours=24)
     try:
         resp = httpx.get(
-            f"{base_url}/api/public/observations?limit=20&type=GENERATION",
+            f"{base_url}/api/public/v2/observations",
+            params={
+                "limit": 20,
+                "type": "GENERATION",
+                "fields": "core,basic,usage,metadata",
+                "fromStartTime": window_start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            },
             auth=(public_key, secret_key),
             timeout=10.0,
         )
@@ -448,12 +458,16 @@ def probe_langfuse_surface_check(
         return False
 
     observations: list[dict[str, Any]] = data.get("data", [])
+    if not observations:
+        print("\nno GENERATION observations in the last 24h window, so this check proves")
+        print("nothing. Run a replay first, then re-run the probe.")
+        return False
     field_set: set[str] = set()
     cache_mentions: int = 0
     for obs in observations:
         for key in obs.get("usageDetails") or {}:
             field_set.add(f"usageDetails.{key}")
-        for key in obs.get("metadata", {}).get("attributes") or {}:
+        for key in (obs.get("metadata") or {}).get("attributes") or {}:
             field_set.add(f"meta.attr.{key}")
         if "cache" in json.dumps(obs).lower():
             cache_mentions += 1

@@ -6,6 +6,7 @@ import os
 import pathlib
 import subprocess
 import sys
+from collections.abc import Iterator
 
 import pytest
 
@@ -714,6 +715,37 @@ def test_validate_loopback_url_error_does_not_contain_raw_url() -> None:
     assert raw_url not in str(exc_info.value)
 
 
+def test_validate_loopback_url_error_omits_allowed_host_hint_without_allowed_host() -> None:
+    """oMLX-style call (no allowed_host) must not mention LANGFUSE_ALLOWED_HOST."""
+    from samantha_server.config import _validate_loopback_url
+    from samantha_server.errors import MisconfiguredEnvironmentError
+
+    with pytest.raises(MisconfiguredEnvironmentError) as exc_info:
+        _validate_loopback_url("LLM_OMLX_BASE_URL", "http://example.com:8000")
+
+    assert "LANGFUSE_ALLOWED_HOST" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize("allowed_host", ["", "tailnet-host"])
+def test_validate_loopback_url_error_includes_allowed_host_hint_when_supported(
+    allowed_host: str,
+) -> None:
+    """A call that supports allowed_host (even empty) keeps the hint, never echoing values."""
+    from samantha_server.config import _validate_loopback_url
+    from samantha_server.errors import MisconfiguredEnvironmentError
+
+    with pytest.raises(MisconfiguredEnvironmentError) as exc_info:
+        _validate_loopback_url(
+            "LANGFUSE_BASE_URL", "http://example.com:3000", allowed_host=allowed_host
+        )
+
+    message = str(exc_info.value)
+    assert "LANGFUSE_ALLOWED_HOST" in message
+    assert "example.com" not in message
+    if allowed_host:
+        assert allowed_host not in message
+
+
 # ---------------------------------------------------------------------------
 # Slice 2: Config wiring — LLM_OMLX_BASE_URL, LLM_OMLX_AUTH_TOKEN,
 #                   LLM_OMLX_TIMEOUT_S, LLM_PROVIDER default flip
@@ -977,3 +1009,135 @@ def test_llm_max_tokens_malformed_raises(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv("LLM_MAX_TOKENS", "abc")
     with pytest.raises(MisconfiguredEnvironmentError):
         importlib.reload(cfg)
+
+
+# ---------------------------------------------------------------------------
+# LANGFUSE_ALLOWED_HOST, one extra host for LANGFUSE_BASE_URL only
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def _restore_config_after(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Undo env patches, then reload config so later tests see the real module state."""
+    import importlib
+
+    import samantha_server.config as cfg
+
+    yield
+    monkeypatch.undo()
+    importlib.reload(cfg)
+
+
+@pytest.mark.usefixtures("_restore_config_after")
+def test_langfuse_base_url_loopback_guard_accepts_allowed_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LANGFUSE_BASE_URL on exactly LANGFUSE_ALLOWED_HOST imports fine."""
+    import importlib
+
+    import samantha_server.config as cfg
+
+    monkeypatch.setenv("LANGFUSE_ALLOWED_HOST", "100.64.0.5")
+    monkeypatch.setenv("LANGFUSE_BASE_URL", "http://100.64.0.5:3000")
+    importlib.reload(cfg)
+    assert cfg.LANGFUSE_BASE_URL == "http://100.64.0.5:3000"
+    assert cfg.LANGFUSE_ALLOWED_HOST == "100.64.0.5"
+
+
+@pytest.mark.usefixtures("_restore_config_after")
+def test_langfuse_base_url_loopback_guard_rejects_other_host_when_allowed_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An allowed host does not open the guard to any other non-loopback host."""
+    import importlib
+
+    import samantha_server.config as cfg
+    from samantha_server.errors import MisconfiguredEnvironmentError
+
+    monkeypatch.setenv("LANGFUSE_ALLOWED_HOST", "100.64.0.5")
+    monkeypatch.setenv("LANGFUSE_BASE_URL", "http://169.254.169.254:3000")
+    with pytest.raises(MisconfiguredEnvironmentError):
+        importlib.reload(cfg)
+
+
+@pytest.mark.usefixtures("_restore_config_after")
+@pytest.mark.parametrize("allowed", [None, ""])
+def test_langfuse_base_url_loopback_guard_not_derived_from_base_url(
+    monkeypatch: pytest.MonkeyPatch, allowed: str | None
+) -> None:
+    """With no allowed host, a non-loopback LANGFUSE_BASE_URL still raises (CWE-918)."""
+    import importlib
+
+    import samantha_server.config as cfg
+    from samantha_server.errors import MisconfiguredEnvironmentError
+
+    if allowed is None:
+        monkeypatch.delenv("LANGFUSE_ALLOWED_HOST", raising=False)
+    else:
+        monkeypatch.setenv("LANGFUSE_ALLOWED_HOST", allowed)
+    monkeypatch.setenv("LANGFUSE_BASE_URL", "http://100.64.0.5:3000")
+    with pytest.raises(MisconfiguredEnvironmentError):
+        importlib.reload(cfg)
+
+
+@pytest.mark.usefixtures("_restore_config_after")
+def test_llm_omlx_base_url_stays_loopback_only_with_allowed_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LANGFUSE_ALLOWED_HOST never applies to LLM_OMLX_BASE_URL."""
+    import importlib
+
+    import samantha_server.config as cfg
+    from samantha_server.errors import MisconfiguredEnvironmentError
+
+    monkeypatch.setenv("LANGFUSE_ALLOWED_HOST", "100.64.0.5")
+    monkeypatch.setenv("LLM_OMLX_BASE_URL", "http://100.64.0.5:8000")
+    with pytest.raises(MisconfiguredEnvironmentError):
+        importlib.reload(cfg)
+
+
+@pytest.mark.usefixtures("_restore_config_after")
+def test_langfuse_base_url_loopback_still_accepted_with_allowed_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Setting an allowed host does not disable the loopback default."""
+    import importlib
+
+    import samantha_server.config as cfg
+
+    monkeypatch.setenv("LANGFUSE_ALLOWED_HOST", "100.64.0.5")
+    monkeypatch.setenv("LANGFUSE_BASE_URL", "http://127.0.0.1:3000")
+    importlib.reload(cfg)
+    assert cfg.LANGFUSE_BASE_URL == "http://127.0.0.1:3000"
+
+
+def test_validate_loopback_url_allowed_host_matches_case_insensitively() -> None:
+    from samantha_server.config import _validate_loopback_url
+
+    _validate_loopback_url(
+        "LANGFUSE_BASE_URL", "http://Dell.Example:3000", allowed_host="dell.example"
+    )
+
+
+def test_validate_loopback_url_allowed_host_error_omits_url_and_host() -> None:
+    from samantha_server.config import _validate_loopback_url
+    from samantha_server.errors import MisconfiguredEnvironmentError
+
+    with pytest.raises(MisconfiguredEnvironmentError) as exc_info:
+        _validate_loopback_url(
+            "LANGFUSE_BASE_URL", "http://evil.example:3000", allowed_host="dell.example"
+        )
+    message = str(exc_info.value)
+    assert "evil.example" not in message
+    assert "dell.example" not in message
+    assert "LANGFUSE_ALLOWED_HOST" in message
+
+
+def test_validate_loopback_url_allowed_host_still_enforces_http_scheme() -> None:
+    from samantha_server.config import _validate_loopback_url
+    from samantha_server.errors import MisconfiguredEnvironmentError
+
+    with pytest.raises(MisconfiguredEnvironmentError):
+        _validate_loopback_url(
+            "LANGFUSE_BASE_URL", "https://dell.example:3000", allowed_host="dell.example"
+        )

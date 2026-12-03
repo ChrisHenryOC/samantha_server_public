@@ -1,0 +1,29 @@
+{
+  "scenario_id": "LR-001",
+  "category": "rule_coverage",
+  "description": "ACC-004: Unacceptable specimen type (frozen_section), order rejected",
+  "events": [
+    {
+      "step": 1,
+      "event_type": "order_received",
+      "event_data": {
+        "patient_name": "Test, Alice",
+        "age": 45,
+        "sex": "F",
+        "specimen_type": "frozen_section",
+        "anatomic_site": "breast",
+        "fixative": "formalin",
+        "fixation_time_hours": 24.0,
+        "ordered_tests": ["ER", "PR"],
+        "priority": "routine",
+        "billing_info_present": true
+      },
+      "expected_output": {
+        "next_state": "DO_NOT_PROCESS",
+        "applied_rules": ["ACC-004"],
+        "flags": [],
+        "routing_path": "deterministic"
+      }
+    }
+  ]
+}

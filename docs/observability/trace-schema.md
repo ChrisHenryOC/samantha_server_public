@@ -3,7 +3,6 @@
 The canonical shape that every dispatched event produces in Langfuse.
 The schema is the durable contract behind:
 
-- the dashboards (Step 11),
 - the drift alarm (Step 12),
 - the eval-harness replay tags (Step 13), and
 - the post-market-monitoring story (Step 14).
@@ -71,9 +70,8 @@ decision. Both layers are involved sequentially, but only one of them
 event where both layers independently decide on the same input.
 
 Until a true dual-route flow lands, every event's `agreement` is
-exactly one of `deterministic_only` or `llm_only`. The dashboard
-panels (Step 11) include both `both_*` bins in their schema for
-forward compatibility but treat them as 0 throughout v0; the
+exactly one of `deterministic_only` or `llm_only`. The `both_*`
+values stay in the schema for forward compatibility only; the
 regression test
 `tests/observability/test_trace_schema.py::test_agreement_only_emits_deterministic_or_llm_only`
 asserts the serializer never emits the reserved values against any
@@ -93,8 +91,11 @@ tool-catalog landing populates it.
 ### `skill_doc_hash`
 
 SHA-256 of the SKILL.md body that was loaded for this decision. Lets
-the dashboard correlate accuracy regressions against skill-body edits
-("did accuracy drop on the day skill X was edited?").
+an operator correlate accuracy regressions against skill-body edits
+("did accuracy drop on the day skill X was edited?"). The value is
+persisted in the receipt's `decision_traces` (`QueryTrace` /
+`LLMReviewTrace`); it is not an exported span attribute, so Langfuse
+filters cannot select on it.
 
 `null` on the deterministic path (no skill is loaded).
 
@@ -110,13 +111,9 @@ semconv validator emits a warning.
 
 We preserve the literal value deliberately — the spec admits
 free-form values for unlisted systems, and "fixing" it to `"custom"`
-would break the dashboard's per-provider filter. A reviewer hunting
-a dashboard glitch needs to know the value comes from the operator's
+would break any per-provider filter on it. A reviewer debugging such
+a filter needs to know the value comes from the operator's
 configured provider, not from a hardcoded literal.
-
-See [`infra/langfuse/dashboards/README.md`](../../infra/langfuse/dashboards/README.md)
-for the Step 11 panel catalog and the operator setup that consumes
-this section.
 
 ## Span attributes (OTel)
 
@@ -125,7 +122,7 @@ serializer at `samantha_server/observability/trace.py`. Separately,
 the parent `samantha_server.event` span carries OTel-level attributes
 that Langfuse exposes as filterable dimensions in its UI. The
 allowlist lives in `samantha_server/observability/otel.py`; these
-names are also valid targets for dashboard filters.
+names are also valid targets for Langfuse filters.
 
 | Span attribute | Source / status |
 |---|---|
@@ -140,7 +137,7 @@ names are also valid targets for dashboard filters.
 | `gen_ai.usage.input_tokens` / `gen_ai.usage.output_tokens` | LLM child span |
 | `gen_ai.request.temperature` / `gen_ai.request.max_tokens` | LLM child span |
 | `gen_ai.response.finish_reasons` | LLM child span; omitted when absent |
-| `langfuse.trace.metadata.environment` | parent span; `production` / `replay` / `parity`. Canonical dashboard-filter surface for environment discrimination. (moved off `samantha.environment` to the consolidated `langfuse.trace.metadata.*` surface.) |
+| `langfuse.trace.metadata.environment` | parent span; `production` / `replay` / `parity`. Canonical filter surface for environment discrimination. (moved off `samantha.environment` to the consolidated `langfuse.trace.metadata.*` surface.) |
 | `langfuse.trace.metadata.routing_path` | parent span; `deterministic` / `llm` |
 | `langfuse.trace.metadata.next_state` | parent span |
 | `langfuse.trace.metadata.outcome` | parent span |
@@ -192,14 +189,11 @@ still produced — observability fails soft.
 - Receipt contract: [`samantha_server/receipts/signing.py`](../../samantha_server/receipts/signing.py)
 - Receipt-to-trace join key: `receipt_id` (this schema) ↔ `receipt_id`
   (DB primary key in `samantha_server/receipts/schema.sql`).
-- (Forward reference) Step 11 `infra/langfuse/dashboards/README.md` —
-  not yet shipped; will cross-reference the `gen_ai.system` rationale
-  when it lands.
 
 ## When to update this document
 
 - A new `outcome` value is added → list it in the
-  `outcome` enum if downstream dashboards filter on it.
+  `outcome` enum if downstream queries filter on it.
 - A new `decision_trace` kind is added → enumerate in the
   `decision_traces[].kind` enum.
 - A field is added, removed, or renamed → update both the YAML shape

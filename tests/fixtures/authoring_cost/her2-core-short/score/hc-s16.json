@@ -1,0 +1,19 @@
+{
+  "fixture_id": "HC-S16",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-HCS16, Synthetic",
+    "age": 76,
+    "sex": "M",
+    "specimen_type": "core_biopsy",
+    "anatomic_site": "right breast, retroareolar",
+    "fixative": "alcohol",
+    "fixation_time_hours": 0.5,
+    "ordered_tests": [
+      "H&E",
+      "HER2"
+    ],
+    "priority": "rush",
+    "billing_info_present": true
+  }
+}

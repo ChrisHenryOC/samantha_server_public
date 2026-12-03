@@ -1,6 +1,6 @@
 [project]
 name = "samantha-server"
-version = "0.1.0"
+version = "0.2.0"
 description = "Samantha server — deterministic rule engine for specimen routing"
 requires-python = ">=3.12"
 dependencies = [
@@ -48,6 +48,10 @@ dev = [
     "types-psutil>=5.9",
     "types-pyyaml>=6.0",
     "hypothesis>=6.152.4",
+    # jsonschema validates oMLX responses in scripts/probes/omlx_union_schema.py
+    # (an operator-invoked probe) and its unit tests. Dev-group for the
+    # same reason as psutil: no production runtime consumes it.
+    "jsonschema>=4.0",
 ]
 # Apple Silicon only; opt-in via: uv sync --group local-llm
 # NOT installed on CI runners (--all-extras installs extras, not groups).
@@ -55,10 +59,15 @@ local-llm = ["mlx-lm>=0.20"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# Coverage runs in CI via a dedicated step (`pytest --cov=samantha_server --cov-report=term-missing`);
-# not in `addopts` so local pytest iteration and micro-benchmarks are not
-# burdened with sys.settrace overhead. The [tool.coverage.report].fail_under = 100
-# gate remains authoritative whenever coverage is collected.
+# Puts .claude/scripts on sys.path so tests/harness/ can import `chain.args`
+# (and sibling harness modules) as top-level packages, matching how
+# .claude/scripts/run sets PYTHONPATH for command-line invocation.
+pythonpath = [".claude/scripts"]
+# Coverage runs in CI via a dedicated step (`pytest --cov=samantha_server
+# --cov=.claude/scripts --cov-report=term-missing`); not in `addopts` so local
+# pytest iteration and micro-benchmarks are not burdened with
+# sys.settrace overhead. The [tool.coverage.report].fail_under = 100 gate
+# remains authoritative whenever coverage is collected.
 #
 # Default filter excludes perf benchmarks and live-LLM / transport-specific tests.
 # - Perf tests opt in with: pytest -m perf
@@ -97,13 +106,18 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["samantha_server"]
+source = ["samantha_server", ".claude/scripts"]
 
 [tool.coverage.report]
 # Phase 1 scoping: 100% coverage required only for the locked primitive
-# catalog. Expand `include` as rules/, engine/, receipts/ gain logic.
-include = ["samantha_server/primitives/**/*"]
+# catalog and the .claude/scripts/ harness tree. Expand `include` as
+# rules/, engine/, receipts/ gain logic.
+include = ["samantha_server/primitives/**/*", ".claude/scripts/**/*"]
 fail_under = 100
+# The `python -m chain.args` CLI entry point is exercised only via
+# subprocess in tests/harness/, which coverage.py can't attribute back to
+# this process's trace — exclude the guard line itself from the gate.
+exclude_also = ['if __name__ == "__main__":']
 
 [tool.ruff]
 target-version = "py312"
@@ -120,9 +134,15 @@ select = [
     "SIM", # flake8-simplify
 ]
 
+[tool.ruff.lint.per-file-ignores]
+# The long lines are inside the GitHub issue bodies this one-shot script
+# filed: markdown links to plan anchors and a predicate expression. Wrapping
+# them would change the issue text, not just the source layout.
+"scripts/bootstrap/create_phase1_issues.py" = ["E501"]
+
 [tool.mypy]
 python_version = "3.12"
-files = ["samantha_server"]
+files = ["samantha_server", ".claude/scripts"]
 strict = true
 warn_return_any = true
 warn_unused_configs = true

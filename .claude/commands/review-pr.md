@@ -1,138 +1,89 @@
 ---
-allowed-tools: Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(mkdir:*),Bash(gh api:*),Bash(gh pr list:*)
+allowed-tools: Bash(.claude/scripts/run:*),Bash(gh pr view:*)
 description: Review a pull request
 ---
 
 Review PR $ARGUMENTS (auto-detect from current branch if empty).
 
-**Argument parsing.** Before Step 1, tokenize `$ARGUMENTS` by splitting on whitespace, then compare each token by **exact equality** (never substring) against the keywords `auto` and `full`. Strip both if present. Set `AUTO_CHAIN=true` if a token equal to `auto` was present and `FULL=true` if a token equal to `full` was present. Defaults: both flags are `false` if their keyword token is absent. Duplicate occurrences are idempotent — `auto auto` is treated the same as a single `auto`. Aspect keywords (e.g., `tests`, `security`) and the PR number are unaffected. If a token's match is ambiguous, default to **not** setting the flag and warn — never substring-match.
+**This command runs inline; the review itself runs in a fork.** Step 1 invokes `/review-pr-cold`, a `context: fork` command that fans out the reviewers, runs the validation and verification gates, writes the consolidated review, and posts the PR comment in an empty context, so no finding is verified by the context that implemented the PR. Everything after that is this command's, in the invoking session: reading the result off disk, the fix-or-merge count, and the `/fix-review` and `/merge-pr` hops. Keeping those inline is what lets a halt or an `AskUserQuestion` inside `/fix-review` or `/merge-pr` reach the terminal: this session is never a fork. Each command's `allowed-tools` governs its own steps, including a command invoked from here via the Skill tool, so `/review-pr-cold` runs `mkdir`, `gh pr diff`, and `gh pr comment` under its own frontmatter, not this one.
 
-`full` alone (without `auto`) is meaningless in this command — log a warning to stdout, do **not** set `FULL`, and continue execution normally (do not halt). Only `/merge-pr` consumes `full`; this command propagates it through the chain. Without `auto`, this command stops after Step 4 as documented.
+**Argument parsing.** Before Step 1, run `.claude/scripts/run chain.args "$ARGUMENTS"` (quoted, so an apostrophe or other shell character in the arguments cannot break the call). It prints `{"autoChain": bool, "number": int|null, "rest": [...]}`: the exact-equality `auto` flag, the first all-digit token, and every other token in order. Set `AUTO_CHAIN` from `autoChain`. `number` is the PR number, `<N>` in every command block below; never paste the raw `$ARGUMENTS`, which on a chained run is `269 auto` and is a `gh` usage error. If `number` is null, auto-detect it from the current branch with `gh pr view --json number -q .number`; if that fails too, stop and say so. Every non-digit token in `rest` is an aspect keyword (e.g., `tests`, `security`) passed through to Step 1; a `full` token was retired on 2026-09-21, so say so and drop it. Without `auto`, this command stops after Step 4 as documented.
 
-> Note: this command activates once `samantha_server` has a GitHub remote. Until then, reviewer agents can be invoked directly on local diffs or working-tree files via the `Agent` tool.
+## Step 1: Run the cold review
 
-## Step 1: Setup
+Print one line: `Review: forking /review-pr-cold {PR#} {aspect keywords}. Runs to completion, cannot be interrupted between its steps.`
 
-```bash
-gh pr view $ARGUMENTS --json title,number -q '"\(.number) \(.title)"'
-mkdir -p code_reviews/PR$ARGUMENTS-<sanitized-title>
-gh pr diff $ARGUMENTS > code_reviews/PR$ARGUMENTS-<sanitized-title>/pr.diff
-```
+Invoke the Skill tool with `skill="review-pr-cold"`, `args="{PR#} {aspect keywords}"`: the PR number and any aspect keywords, **never** `auto`. The fork strips and ignores it, but passing it would misstate whose job the chain is.
 
-Directory name: PR number + lowercase title with non-alphanumeric replaced by hyphens.
-The diff is saved to `code_reviews/PR{N}-{title}/pr.diff` for reuse by `/fix-review`.
+The result is the fork's Step 5 report: review dir, head SHA, stakes tier, agents launched and any that did not return, whether the consolidated review was written, the validation counts, the all-findings counts, and whether the comment posted.
 
-## Step 2: Select and Launch Agents
+## Step 2: Verify from disk and GitHub
 
-### Aspect Filtering
-
-If `$ARGUMENTS` includes aspect keywords after the PR number (e.g., `42 tests security`), only launch matching agents:
-
-| Keyword | Agent |
-|---------|-------|
-| `quality` | code-quality-reviewer |
-| `perf`, `performance` | performance-reviewer |
-| `tests`, `testing` | test-coverage-reviewer |
-| `docs`, `documentation` | documentation-accuracy-reviewer |
-| `security`, `sec` | security-code-reviewer |
-| `workflow`, `logic` | workflow-logic-reviewer |
-| `errors`, `failures` | silent-failure-hunter |
-| `types` | type-design-reviewer |
-| `simplify` | code-simplifier |
-
-### Auto-Detection (No Aspect Keywords)
-
-If no aspect keywords are provided, auto-detect from the diff:
-
-First, decide whether the PR is **docs-only**. Both conditions must hold:
-
-- **(a)** Every changed path matches `*.md` or lives under `docs/`.
-- **(b)** No changed path lives under `.github/workflows/`, `.claude/`, source code (e.g. `samantha_server/`), tests (e.g. `tests/`), or any behavior-carrying config (`pyproject.toml`, `uv.lock`, `Makefile`, `.markdownlint-cli2.jsonc`, `.gitleaksignore`, similar). These carry behavior even when Markdown-shaped (`.claude/commands/*.md` is a slash command; `.github/workflows/*.yml` is CI). Files like `.github/CODEOWNERS` (no extension, access-control config) also disqualify.
-
-Both must hold — (a) without (b) misclassifies slash-command edits as docs-only.
-
-1. **If the PR is docs-only**: run only documentation-accuracy-reviewer. The other "always run" agents have no code to reason about; running them produces noise and burns tokens. Skip all conditional rules below (they all key off code paths).
-2. **Otherwise, always run**: code-quality-reviewer, workflow-logic-reviewer, silent-failure-hunter. Then layer the conditional rules below.
-3. **If test files changed** (`tests/`): test-coverage-reviewer.
-4. **If docs changed** (`docs/`, `*.md`): documentation-accuracy-reviewer.
-5. **If kernel, rules engine, LLM layer, or eval harness code changed**: performance-reviewer.
-6. **If API keys, config, signing keys, PHI-handling code, or access-control files (e.g. `.github/CODEOWNERS`) changed**: security-code-reviewer.
-7. **If Pydantic models, dataclass definitions, or tool signatures changed**: type-design-reviewer.
-
-When in doubt about whether a file is "code-bearing" — i.e. whether (b) trips — include the agent. It costs less than missing a real issue. The docs-only carve-out is a hard rule (both conditions must hold), not a judgment call.
-
-### Launch
-
-Launch selected agents in parallel. Each agent reads `code_reviews/PR$ARGUMENTS-<title>/pr.diff` and saves findings to `code_reviews/PR$ARGUMENTS-<title>/{agent}.md`.
-
-## Step 3: Consolidate
-
-After agents complete, create `PR$ARGUMENTS-CONSOLIDATED-REVIEW.md`.
-
-### Verification Gate (before dedup)
-
-For each finding, confirm it names concrete triggering inputs/state and the resulting wrong output, crash, or invariant breach. Classify:
-
-- CONFIRMED: triggering inputs and wrong outcome are nameable. Keep.
-- PLAUSIBLE: mechanism is real but the trigger can't be pinned from the diff. Keep, but mark "(unverified)" in the Issue column.
-- REFUTED: cannot ground a failure scenario. Drop, and list dropped findings in a "Refuted at consolidation" appendix so the signal isn't silently lost.
-
-Critical-severity findings (per `_base-reviewer.md`: security vulnerabilities, data loss, breaking changes, incorrect workflow logic, architectural-invariant violations) are never REFUTED. If a Critical cannot be grounded to a concrete trigger from the diff, classify it PLAUSIBLE "(unverified)" and keep it; an invariant breach is reportable whether or not a runtime trigger is nameable. This prevents a top-severity finding from being silently dropped and from flipping the Step 5 actionable-count to zero.
-
-When the same finding is raised by more than one agent with different labels, take the strongest: CONFIRMED over PLAUSIBLE, and never REFUTE a finding any agent grounds as CONFIRMED.
-
-### Deduplication Rules
-
-Before building the Issue Matrix:
-
-1. **Merge duplicates**: If two or more agents flag the same issue (same file, same line, same root cause), merge them into a single row. List all reporting agents in the Reviewer(s) column.
-2. **Severity conflicts**: When agents disagree on severity, use the highest level.
-3. **Complementary findings**: If agents flag the same location but for different reasons (e.g., security-code-reviewer flags an injection risk AND code-quality-reviewer flags missing validation), keep them as separate rows — they require different fixes.
-
-### Output Format
-
-```markdown
-# Consolidated Review for PR #$ARGUMENTS
-
-## Summary
-[2-3 sentences]
-
-## Issue Matrix
-(Use format from `.claude/memories/review-issue-matrix.md`, with columns in the exact same order as in the template)
-
-## Actionable Issues
-[Issues where In PR Scope AND Actionable are Yes]
-
-## Deferred Issues
-[Issues where either is No, with reason]
-```
-
-## Step 4: Post Comment
+The fork's report is a pointer, not the evidence. Check it against disk and GitHub:
 
 ```bash
-gh pr comment $ARGUMENTS --body "[summary by severity]"
+.claude/scripts/run review.verify <N>
 ```
 
-## Step 5: Auto-chain (only when `AUTO_CHAIN=true`)
+It prints `{ partial, reasons, dir, tier, head, actionable, bySeverity, rows }`. **`partial:
+true` means the run must not chain**, and `reasons` says why: disk and GitHub win over the
+report in every case. What it checks: exactly one `code_reviews/PR<N>-*/` directory (zero, or
+more than one after a retitle, is partial); every agent in `agents-launched.txt` wrote a
+non-empty findings file (`MISSING: <agent>` otherwise; an honestly reported timeout is still
+a partial fan-out); the consolidated review exists with a `Stakes tier:` and a `Head:` line;
+the `Head:` equals the PR's `headRefOid`, or differs from it only by the queue file that
+`/merge-pr` Step 2 commits (`code_reviews/` is gitignored, so review artifacts never move the
+head; any other path means the files are from an earlier run against code that no longer
+exists); and at least one PR comment starts with `## Code Review — PR #<N>` (otherwise the
+review is not published, whatever the report said).
 
-Skip this section entirely if `auto` was not in `$ARGUMENTS`.
+**Expect `partial: true` with a stale-head reason on any re-run after a fix round.** The
+fix commits moved the head with code changes, so the artifacts are for an older SHA and
+the script says so. That is the check working, not a defect: `/merge-pr` never calls this
+script, so it cannot block a merge, and a fresh `/review-pr` produces new artifacts for the
+new head.
 
-Inspect the consolidated Issue Matrix and count rows where **In PR Scope = Yes AND Actionable = Yes AND Severity ∈ {Critical, High, Medium}**.
+**If `review.verify` itself fails** -- it exits non-zero, or prints anything that is not the
+JSON object above -- treat the run as partial, with the reason `review.verify did not
+produce a readable result`, quoting its stderr or first output line. Skip Step 3 and fall
+through to Step 4's **Did not continue** bullet. Do not fall back to the fork's Step 5
+report: this step exists because that report is a pointer and not evidence, so a check that
+cannot be read is an unverified run, never a passing one.
 
-Build the chain args: `{PR#} auto` if `FULL` is unset, or `{PR#} auto full` if `FULL=true`.
+`actionable` is Step 3's count, already taken at the tier's threshold; `bySeverity` is the
+all-findings count for Step 4. If the fork's result was not a Step 5 report at all (an
+error, an empty message, a fragment), say so as well; the script's `reasons` tell you which
+of its products exist anyway.
 
-- **If that count is zero** (no actionable Medium-or-higher issues): print `Auto-chain: no actionable issues at Medium+ — invoking /merge-pr {chain-args} — interrupt to stop.` Then invoke the Skill tool with `skill="merge-pr"`, `args="{chain-args}"`.
+On partial, record `reasons` and skip Step 3.
+
+## Step 3: Auto-chain (only when `AUTO_CHAIN=true`)
+
+Skip this section entirely if `AUTO_CHAIN` is not `true` (the parser's `autoChain`, not a text search of `$ARGUMENTS`: `Auto` and `autopilot` do not count).
+
+**Do not chain if Step 2 found the run partial.** That covers the missing comment (a merge with no published review is the outcome that comment exists to prevent), the stale head, and the incomplete fan-out. Record the reason and **fall through to Step 4**, using its **Did not continue** bullet. "Do not chain" means skip the rest of this section, not end the command.
+
+Otherwise, take `actionable` from Step 2's output: the Issue Matrix rows where **In PR Scope = Yes AND Actionable = Yes AND Severity ∈ {Critical, High, Medium}** on a code PR, or **Severity ∈ {Critical, High}** on a docs-only PR. On a docs-only PR, Mediums stay in the consolidated review and the PR comment rather than triggering a fix round; the merge can still pick them up cheaply if the author wants.
+
+The chain args are `{PR#} auto`.
+
+- **If that count is zero**: print `Auto-chain: no actionable issues at the tier's threshold. Invoking /merge-pr {chain-args} — interrupt to stop.` Then invoke the Skill tool with `skill="merge-pr"`, `args="{chain-args}"`.
 - **Otherwise**: print `Auto-chain: invoking /fix-review {chain-args} — interrupt to stop.` Then invoke the Skill tool with `skill="fix-review"`, `args="{chain-args}"`.
 
-If any reviewer agent failed or the consolidated review could not be written, do not chain — surface the error and stop.
+Both hops run inline in this session. Each prints its interrupt-to-stop line before it starts, `/merge-pr` prints one more immediately before `gh pr merge`, and any `AskUserQuestion` from `/fix-review` reaches the terminal directly. A halt inside `/fix-review` or `/merge-pr` halts *that* command and returns here; never end this command before Step 4.
 
----
+## Step 4: Report
 
-## Agent Instructions
+**Step 4 always runs**: plain review, auto-chained run, or halt, and no earlier step may end
+the command before it. One block, every hop that ran:
 
-Each agent:
-1. Read `code_reviews/PR{NUMBER}-<title>/pr.diff` using the Read tool
-2. Save findings to `code_reviews/PR{NUMBER}-<title>/{agent-name}.md` with:
-   - Summary (2-3 sentences)
-   - Findings by severity
-   - File:line references
+- **Review**: stakes tier; agents launched and any that did not return findings; the
+  validation counts (accepted, rejected, `unverifiedCriticals`, `agentsWithoutBlock`,
+  `agentsWithoutFile`); the Issue Matrix row count (`rows`); the all-findings count by
+  severity and, separately, the actionable count at the tier threshold;
+  whether the fork's comment posted; and the path
+  `code_reviews/PR<N>-{title}/PR<N>-CONSOLIDATED-REVIEW.md`.
+- **Fix** (if `/fix-review` ran): fixes applied, deferred items, and any validation step that
+  could not run.
+- **Merge** (if `/merge-pr` ran): merged or not, and the queue update result.
+- **Did not continue** (halted *or* declined by precondition): which hop and why, verbatim.

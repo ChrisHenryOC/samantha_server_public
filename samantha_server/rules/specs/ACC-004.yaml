@@ -5,8 +5,9 @@ event_type: order_received
 severity: REJECT
 priority: null
 when:
-  # Blacklist of cytology-class specimens incompatible with the histology
-  # workflow.  Anything not on this list either matches the implicit
+  # Blacklist of unacceptable specimen types: lab-specific types this
+  # breast histology workflow does not process (cytology-class specimens,
+  # frozen sections).  Anything not on this list either matches the implicit
   # whitelist (handled by ACC-008's "no other ACC rule fires" terminal
   # accept) or is unrecognized — see issue #34 follow-up for the planned
   # three-way disposition that routes unrecognized types to LLM review.
@@ -31,11 +32,12 @@ when:
       - brushing
       - washing
       - swab
+      - frozen_section
 action:
   transition: DO_NOT_PROCESS
   set_flags: []
   clear_flags: []
-  outcome: rejected_incompatible_cytology_specimen
+  outcome: rejected_unacceptable_specimen_type
   panel: null
   branch: null
 source: knowledge_base/sops/accessioning.md#3.2

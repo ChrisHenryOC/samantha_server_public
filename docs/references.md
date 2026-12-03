@@ -73,5 +73,5 @@ domains.
 
 - Regulation (EU) 2024/1689:
   [EU AI Act](https://eur-lex.europa.eu/eli/reg/2024/1689/oj/eng)
-- FDA, Dec 2024:
+- FDA, Aug 2025 (revised; docket FDA-2022-D-2628):
   [Predetermined Change Control Plan (PCCP) final guidance](https://www.fda.gov/regulatory-information/search-fda-guidance-documents/marketing-submission-recommendations-predetermined-change-control-plan-artificial-intelligence)

@@ -1,0 +1,19 @@
+{
+  "fixture_id": "DW-F12",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWF12, Synthetic",
+    "age": 71,
+    "sex": "F",
+    "specimen_type": "core_biopsy",
+    "anatomic_site": "left breast",
+    "fixative": "10% neutral buffered formalin",
+    "fixation_time_hours": 1.0,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "rush",
+    "billing_info_present": true,
+    "decalcified": true
+  }
+}

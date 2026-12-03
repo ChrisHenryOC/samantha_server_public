@@ -73,6 +73,93 @@ def test_lifespan_finally_sets_is_draining_true() -> None:
     assert stub_state.is_draining is True
 
 
+def test_lifespan_closes_state_when_configure_otel_raises() -> None:
+    """A configure_otel failure after build_app_state still releases state.
+
+    configure_otel raises MisconfiguredEnvironmentError at startup (the off-host
+    content policy, or a missing Langfuse key). It runs after
+    build_app_state has opened the receipt store, so the lifespan must
+    call state.aclose() before re-raising rather than leak the connections.
+    """
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+
+    from samantha_server.api.app import lifespan
+    from samantha_server.errors import MisconfiguredEnvironmentError
+
+    stub_state = make_minimal_app_state()
+    aclose = AsyncMock()
+
+    class _StubApp:
+        class _State:
+            engine: object = None
+
+        state = _State()
+
+    async def run_lifespan() -> None:
+        with (
+            patch("samantha_server.api.lifespan.build_app_state", return_value=stub_state),
+            patch(
+                "samantha_server.observability.otel.configure_otel",
+                side_effect=MisconfiguredEnvironmentError("boom"),
+            ),
+            patch.object(stub_state, "aclose", aclose),
+        ):
+            async with lifespan(_StubApp()):  # type: ignore[arg-type]
+                pass
+
+    with pytest.raises(MisconfiguredEnvironmentError, match="boom"):
+        asyncio.run(run_lifespan())
+
+    aclose.assert_awaited_once()
+
+
+def test_lifespan_reraises_configure_otel_error_when_aclose_also_fails(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failing aclose() must not mask the configure_otel error.
+
+    The operator needs the misconfiguration, not the teardown failure, so the
+    cleanup error is logged and the original exception is the one re-raised.
+    """
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+
+    from samantha_server.api.app import lifespan
+    from samantha_server.errors import MisconfiguredEnvironmentError
+
+    stub_state = make_minimal_app_state()
+
+    class _StubApp:
+        class _State:
+            engine: object = None
+
+        state = _State()
+
+    async def run_lifespan() -> None:
+        with (
+            patch("samantha_server.api.lifespan.build_app_state", return_value=stub_state),
+            patch(
+                "samantha_server.observability.otel.configure_otel",
+                side_effect=MisconfiguredEnvironmentError("boom"),
+            ),
+            patch.object(stub_state, "aclose", AsyncMock(side_effect=RuntimeError("close failed"))),
+        ):
+            async with lifespan(_StubApp()):  # type: ignore[arg-type]
+                pass
+
+    with (
+        caplog.at_level(logging.ERROR, logger="samantha_server.api.app"),
+        pytest.raises(MisconfiguredEnvironmentError, match="boom"),
+    ):
+        asyncio.run(run_lifespan())
+
+    cleanup_logs = [r for r in caplog.records if "aclose() failed" in r.getMessage()]
+    assert len(cleanup_logs) == 1
+    assert cleanup_logs[0].exc_info is not None
+    assert isinstance(cleanup_logs[0].exc_info[1], RuntimeError)
+
+
 def test_drain_loop_continues_after_set_exception_failure(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

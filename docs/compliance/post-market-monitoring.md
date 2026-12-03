@@ -46,7 +46,7 @@ discharges each obligation, in the order an auditor would meet them.
 |---|---|---|
 | Continuous data collection | Langfuse trace store (one trace per dispatched event) | Step 9 (Langfuse instance) + Step 10 (per-decision trace schema) |
 | Per-decision verifiable artifact | Ed25519-signed receipt persisted in `receipts.db` | Step 5 / Step 5.5 |
-| Risk-drift surface | Aggregate dashboards (per-skill accuracy, LLM-call rate, latency p99) | Step 11 |
+| Risk-drift surface | Filtered queries over the Langfuse trace store (the Step 11 dashboards were retired with Langfuse v3) | Step 11 (retired), § 2.3 |
 | Operator notification on drift | Drift-alarm webhook (>5% LLM-call rate over rolling hour) | Step 12 |
 | Reproducibility of evidence | `replay_to_langfuse()` against the vendored corpus | Step 13 |
 | Pre-decision PHI hygiene | `phi_safe` transform on every LLM-payload construction; allowlisted span attributes | G18 (PHI boundary invariant) |
@@ -75,18 +75,19 @@ key rotation"); receipts carry the signer key id so an auditor can
 verify against the published key catalogue without trusting the
 runtime.
 
-### 2.3 Aggregate dashboards (risk-drift surface)
+### 2.3 Risk-drift surface (dashboards retired)
 
-The Step 11 dashboards (`infra/langfuse/dashboards/*.yaml`) include:
+The Step 11 Langfuse v3 dashboards were retired on 2026-10-04 along
+with the v3 instance; they were not carried to Langfuse v4. The
+risk-drift surface is now a filtered query over the trace store: the
+Langfuse v4 Observations view, or `GET /api/public/v2/observations`
+with a `filter` on the top-level metadata keys the engine stamps
+(`environment`, `scenario_id`, `routing_path`, `outcome`).
 
-- Per-skill accuracy panels (one row per LLM-consultable skill).
-- LLM-call rate over time (the drift-alarm signal).
-- Decision-latency p99 (deterministic vs. LLM, separated to keep the
-  deterministic anchor clean).
-
-Every panel filters `samantha.environment == "production"` by default
-so replay traces (§ 2.5) do not pollute live-traffic accuracy
-estimates. Replay is closed-set; production is open-set. Mixing them
+Every such query should filter `metadata.environment = "production"`
+and exclude replay runs by `release` (§ 2.5: replay traces currently
+also arrive tagged `production`), so replay traces do not pollute
+live-traffic accuracy estimates. Replay is closed-set; production is open-set. Mixing them
 without filtering would inflate apparent accuracy.
 
 ### 2.4 Drift-alarm webhook (operator notification)
@@ -113,10 +114,13 @@ half of the operator-notification obligation; the audit handoff in
 `replay_to_langfuse(corpus_dir, *, langfuse_base_url,
 langfuse_public_key, langfuse_secret_key)` runs the vendored corpus
 through the current engine version and exports one OTel trace per
-scenario step to the same trace store the dashboards query. Replay
-spans carry `samantha.environment="replay"` so dashboards can
-discriminate them from live traffic. Documented at
-[`docs/observability/replay-traces.md`](../observability/replay-traces.md).
+scenario step to the same trace store live traffic lands in. Replay
+dispatches through `POST /events`, so its spans are currently tagged
+`environment = "production"` like live traffic (`ENVIRONMENT_REPLAY`
+is defined but not stamped). Each replay run instead carries its own
+Langfuse `release` (`<run_id>-<model>`), which is the discriminator
+until replay stamps its environment. Documented at
+`docs/observability/replay-traces.md`.
 
 ### 2.6 PHI hygiene (pre-decision boundary)
 
@@ -138,14 +142,18 @@ LLM-payload construction passes through `phi_safe`
 
 OTel span attributes are gated by an allowlist
 (`samantha_server/observability/otel.py::_SAMANTHA_ATTRS`). The
-allowlist includes `gen_ai.completion` (stamped unconditionally) and
-`gen_ai.prompt`; prompt stamping is default-on (suppressed only
-by `SAMANTHA_STAMP_PROMPT=0/false/no/off`). Both the prompt and the
+allowlist includes `gen_ai.completion` and
+`gen_ai.prompt`; both are stamped by default (suppressed by
+`SAMANTHA_STAMP_COMPLETION=0/false/no/off` and
+`SAMANTHA_STAMP_PROMPT=0/false/no/off`). Both the prompt and the
 completion are therefore sent to the self-hosted Langfuse instance by
-default. This is bounded by topology, not redaction: inference is
-local-only and Langfuse runs inside the trust and compliance boundary, so
-the text never leaves the host. The signed receipt still carries only
-hashes (e.g. `query_text_hash`), so the audit record remains
+default. This is bounded by topology and a startup check, not redaction:
+inference is local-only and Langfuse runs inside the trust and compliance
+boundary.
+`SAMANTHA_ALLOW_OFFHOST_CONTENT` is set (see
+[`2026-10-03-offhost-content-export-opt-in.md`](2026-10-03-offhost-content-export-opt-in.md)),
+so by default the text stays on the host. The signed receipt still
+carries only hashes (e.g. `query_text_hash`), so the audit record remains
 de-identified even though the observability layer holds full text.
 
 > **Auditor note.** The "PHI surface to the LLM" is the
@@ -165,8 +173,12 @@ decisions to the LLM because a deterministic rule is misfiring) from a
 **workload shift** (operator volume changed; the rate moved but the
 per-skill accuracy didn't).
 
-1. **Open the per-skill accuracy panel** (Step 11 dashboard). If
-   accuracy held flat across the alarm window, the LLM-call rate moved
+1. **Query outcomes over the alarm window** (§ 2.3): filter
+   `metadata.environment = "production"` and `metadata.routing_path =
+   "llm"`, and compare `metadata.outcome` against the prior window. No
+   exported span attribute names the skill, so this view is not
+   per-skill; per-skill attribution comes from the receipts in step 2.
+   If accuracy held flat across the alarm window, the LLM-call rate moved
    because workload composition shifted — log the incident as a
    workload-shift event. The webhook will continue re-firing every
    `DRIFT_ALARM_CHECK_INTERVAL_SEC` until the rate falls back under
@@ -174,14 +186,16 @@ per-skill accuracy didn't).
    operator-clearable state). Suppress duplicate downstream
    notifications at the webhook receiver if the noise is operationally
    prohibitive.
-2. **If accuracy regressed**, drill into the per-skill panel that
-   regressed. The dashboard filters on `samantha.environment ==
-   "production"` by default — confirm you are not looking at a replay
-   panel.
-3. **Pull the cohort of LLM-routed decisions** from Langfuse for the
-   regressed skill across the alarm window. Each trace carries
-   `event_input_hash`, `applied_rule_id` (often null on the LLM path),
-   and the `decision_traces` block.
+2. **If accuracy regressed**, attribute it to a skill from
+   `receipts.db` (operator database access, § 4.2). Each LLM-path
+   receipt's `decision_traces` block holds a `QueryTrace` or
+   `LLMReviewTrace` whose kind and `skill_doc_hash` identify the skill
+   and the exact skill body that was loaded.
+3. **Pull the cohort of LLM-routed decisions** for the regressed skill
+   across the alarm window. Each event span in Langfuse carries
+   `samantha.event_input_hash` and `samantha.receipt_id` (under
+   `metadata.attributes`); the `decision_traces` block stays in
+   `receipts.db` and is joined on `receipt_id`.
 4. **Correlate with the deterministic engine.** For each
    `event_input_hash`, locate the matching scenario fixture in
    `corpus/`. If the fixture is in the deterministic-bucket
@@ -192,9 +206,9 @@ per-skill accuracy didn't).
    in the model output, not the rule engine.
 5. **Reproduce against the lab Langfuse instance.** Run
    `replay_to_langfuse` over the affected scenario subset and confirm
-   the regression reproduces on the lab instance. Replay spans carry
-   `samantha.environment="replay"` so the lab traces can be queried
-   side-by-side with production without conflation.
+   the regression reproduces on the lab instance. Filter the replay
+   spans by the run's `release` (§ 2.5) so the lab traces can be
+   queried side-by-side with production without conflation.
 6. **File the incident** with the receipt ids of the regressed
    decisions, the trace ids of the matching Langfuse spans, and the
    replay accuracy report. Receipt + trace + replay together are the
@@ -252,9 +266,10 @@ works fully air-gapped.
 ### 4.3 Step 3 — Locate the matching trace
 
 Read `event_input_hash` and the receipt's emission timestamp from the
-receipt body. In Langfuse, search traces with the filter
-`samantha.event_input_hash = <hex>` and time-bound to the emission
-window. Each match is a candidate trace; the auditor picks the one
+receipt body. In Langfuse v4, search observations with the metadata
+filter `attributes.samantha.event_input_hash = <hex>` (the engine's
+`samantha.*` span attributes land under `metadata.attributes`),
+time-bound to the emission window. Each match is a candidate trace; the auditor picks the one
 whose `receipt_id` attribute matches the receipt's id. (Receipts are
 1:1 with traces by construction; the time-bound filter is a
 tractability optimization, not a correctness requirement.)
@@ -290,8 +305,8 @@ corpus:
    fixture.
 2. Run `replay_to_langfuse` against the lab Langfuse instance with
    the matching corpus subset.
-3. Replay spans carry `samantha.environment="replay"`; the auditor
-   queries the lab instance with that filter and confirms the
+3. The auditor filters the lab instance on the replay run's
+   `release` (§ 2.5) and confirms the
    replayed decision matches the production decision (same routing
    path, same applied rule id, same outcome).
 
@@ -299,7 +314,7 @@ corpus:
 > categories (`rule_coverage` / `multi_rule` / `accumulated_state`)
 > do **not** carry `samantha.receipt_id` because the deterministic
 > replay path bypasses `dispatch_event` / `emit_receipt` — see
-> [`docs/observability/replay-traces.md`](../observability/replay-traces.md).
+> `docs/observability/replay-traces.md`.
 > The auditor's pivot for these spans is `event_input_hash` only
 > (still unique per scenario step). LLM-bucket replay spans carry
 > `samantha.receipt_id` as production does.
@@ -341,6 +356,11 @@ deployment matrix that depended on un-shipped work would not satisfy
 Article 17's documentation obligations. POC framing (evidentially
 complete, not production-deployed) is the honest description.
 
+Narrower, code-local hardening steps (PHI-boundary guards, API-surface
+tightening, secret handling) are listed separately, with the triggers
+that make each one necessary, in
+[`production-hardening-recommendations.md`](production-hardening-recommendations.md).
+
 ---
 
 ## Cross-references
@@ -356,7 +376,7 @@ complete, not production-deployed) is the honest description.
 - [`docs/observability/drift-alarm.md`](../observability/drift-alarm.md)
   — drift-alarm webhook payload, threshold + check-interval
   configuration, and per-tick re-fire behavior.
-- [`docs/observability/replay-traces.md`](../observability/replay-traces.md)
+- `docs/observability/replay-traces.md`
   — `replay_to_langfuse` workflow.
 - [`CLAUDE.md`](../../CLAUDE.md) § "Receipt-signing key rotation" —
   signing-key rotation procedure auditors will encounter when

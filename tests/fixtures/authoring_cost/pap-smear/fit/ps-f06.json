@@ -1,0 +1,19 @@
+{
+  "fixture_id": "PS-F06",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSF06, Synthetic",
+    "age": 67,
+    "sex": "M",
+    "specimen_type": "SWAB",
+    "anatomic_site": "left axillary lymph node",
+    "fixative": "formalin",
+    "fixation_time_hours": 48.0,
+    "ordered_tests": [
+      "H&E",
+      "HER2"
+    ],
+    "priority": "rush",
+    "billing_info_present": true
+  }
+}

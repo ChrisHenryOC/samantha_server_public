@@ -2,7 +2,8 @@
 # PostToolUse hook: run mypy on Python files after Edit/Write
 # Advisory only — prints type errors but does not block (exit 0 always).
 # Per-file check for speed; may miss cross-module errors.
-# Run 'uv run mypy src/' for a full project check.
+# Run 'uv run mypy' with no path argument for a full project check
+# ([tool.mypy] files covers samantha_server/ and .claude/scripts/).
 
 if ! command -v jq &>/dev/null; then
   echo "run-mypy: jq is required but not installed" >&2

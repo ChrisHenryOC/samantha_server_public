@@ -104,6 +104,38 @@ def test_specimen_review_anatomic_site_worked_example_has_no_backtick_fences() -
     )
 
 
+def test_specimen_review_chest_wall_accept_is_conditioned_on_breast_workup_tests() -> None:
+    """"in recurrence context" named a condition the order cannot carry.
+
+    There is no clinical-history field on the order, so the chest wall accept
+    condition is now the ordered tests.
+    """
+    body = load("specimen-review")
+    section = _section_between("## Anatomic site disposition", body)
+    assert section, "## Anatomic site disposition heading not found"
+    assert "recurrence context" not in section
+    flat = " ".join(section.split())
+    assert (
+        "chest wall, when the ordered tests indicate breast workup (ER, PR, HER2, Breast IHC Panel)"
+        in flat
+    )
+
+
+def test_specimen_review_chest_wall_without_breast_workup_tests_escalates() -> None:
+    """A review finding, settled by owner decision 2026-10-09.
+
+    A wrong accept is unsafe, so the false branch of the chest-wall condition
+    is stated rather than left to the generic escalate clause.
+    """
+    body = load("specimen-review")
+    section = _section_between("## Anatomic site disposition", body)
+    assert section, "## Anatomic site disposition heading not found"
+    escalate = section.split("**Escalate**", 1)[1].split("Worked example", 1)[0]
+    flat = " ".join(escalate.split())
+    assert "chest wall" in flat.lower()
+    assert "none of the breast-workup tests" in flat
+
+
 def test_specimen_review_skill_path_is_file() -> None:
     """Skill spec path resolves to an existing file."""
     index = discover()

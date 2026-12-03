@@ -1,0 +1,19 @@
+{
+  "fixture_id": "PS-S07",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS07, Synthetic",
+    "age": 44,
+    "sex": "F",
+    "specimen_type": "pap_smear_slide",
+    "anatomic_site": "left breast, upper outer quadrant",
+    "fixative": "formalin",
+    "fixation_time_hours": 36.0,
+    "ordered_tests": [
+      "H&E",
+      "Ki-67"
+    ],
+    "priority": "routine",
+    "billing_info_present": true
+  }
+}

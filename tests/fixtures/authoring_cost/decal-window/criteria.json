@@ -1,0 +1,37 @@
+{
+  "fields": [
+    "event.decalcified",
+    "fixation_time_hours"
+  ],
+  "questions": {
+    "DW-001.q1": {
+      "instructions": "Is event.decalcified the boolean true?",
+      "criteria": {
+        "true": "event.decalcified is the boolean true.",
+        "false": "event.decalcified is false, or it is absent."
+      }
+    },
+    "DW-001.q2": {
+      "instructions": "Is fixation_time_hours recorded?",
+      "criteria": {
+        "true": "fixation_time_hours holds a number.",
+        "false": "fixation_time_hours is absent."
+      }
+    },
+    "DW-001.q3": {
+      "instructions": "Is fixation_time_hours at least 6?",
+      "criteria": {
+        "true": "fixation_time_hours is a number of 6 or more (6 itself is Yes).",
+        "false": "fixation_time_hours is below 6 (for example 5.5), or it is absent."
+      }
+    },
+    "DW-001.q4": {
+      "instructions": "Is fixation_time_hours at most 48?",
+      "criteria": {
+        "true": "fixation_time_hours is a number of 48 or less (48 itself is Yes).",
+        "false": "fixation_time_hours is above 48 (for example 49), or it is absent."
+      }
+    }
+  },
+  "combine": "and(DW-001.q1, DW-001.q2, or(not(DW-001.q3), not(DW-001.q4)))"
+}

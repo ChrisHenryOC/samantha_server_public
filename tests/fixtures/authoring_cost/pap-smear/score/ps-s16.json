@@ -1,0 +1,19 @@
+{
+  "fixture_id": "PS-S16",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS16, Synthetic",
+    "age": 32,
+    "sex": "F",
+    "specimen_type": "BRUSHING",
+    "anatomic_site": "right breast, retroareolar",
+    "fixative": "formalin",
+    "fixation_time_hours": null,
+    "ordered_tests": [
+      "H&E",
+      "Ki-67"
+    ],
+    "priority": "rush",
+    "billing_info_present": false
+  }
+}

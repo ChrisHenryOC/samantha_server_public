@@ -1,0 +1,19 @@
+{
+  "fixture_id": "PS-F07",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSF07, Synthetic",
+    "age": 78,
+    "sex": "F",
+    "specimen_type": "Pap_smear  ",
+    "anatomic_site": "right breast, retroareolar",
+    "fixative": "formalin",
+    "fixation_time_hours": 72.0,
+    "ordered_tests": [
+      "H&E",
+      "HER2"
+    ],
+    "priority": "routine",
+    "billing_info_present": true
+  }
+}

@@ -312,6 +312,28 @@ def test_replay_with_langfuse_export_basic_auth_header(tmp_path: Path) -> None:
     assert headers["Authorization"] == expected_auth
 
 
+def test_replay_with_langfuse_export_sends_ingestion_version_header(tmp_path: Path) -> None:
+    """The replay exporter opts in to the Langfuse v4 ingestion path."""
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from samantha_server.scenarios.replay import replay_with_langfuse_export
+
+    corpus_dir = _write_deterministic_scenario(tmp_path)
+    captured: dict[str, Any] = {}
+
+    with patch(_OTLP_PATCH_TARGET, _make_fake_otlp_class(captured)):
+        replay_with_langfuse_export(
+            corpus_dir,
+            langfuse_base_url=_BASE_URL,
+            langfuse_public_key=_PUBLIC_KEY,
+            langfuse_secret_key=_SECRET_KEY,
+            release=_RELEASE,
+            _id_exporter_override=InMemorySpanExporter(),
+        )
+
+    assert captured["headers"]["x-langfuse-ingestion-version"] == "4"
+
+
 def test_replay_with_langfuse_export_stderr_breadcrumb(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -430,3 +452,117 @@ def test_replay_with_langfuse_export_log_info_line(
     msg = info_records[0].getMessage()
     assert "span(s)" in msg
     assert f"release={_RELEASE}" in msg
+
+
+# ---------------------------------------------------------------------------
+# Fail-closed off-host content export policy
+# ---------------------------------------------------------------------------
+
+_OFFHOST_BASE_URL = "http://lab-host:3000"
+_OFFHOST_ENDPOINT = f"{_OFFHOST_BASE_URL}/api/public/otel/v1/traces"
+
+
+@pytest.fixture
+def clean_policy_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """Drop ambient stamping / opt-in env so each test starts from the defaults."""
+    for name in (
+        "SAMANTHA_STAMP_PROMPT",
+        "SAMANTHA_STAMP_COMPLETION",
+        "SAMANTHA_ALLOW_OFFHOST_CONTENT",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
+
+
+def _replay_offhost(corpus_dir: Path, captured: dict[str, Any]) -> None:
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from samantha_server.scenarios.replay import replay_with_langfuse_export
+
+    with patch(_OTLP_PATCH_TARGET, _make_fake_otlp_class(captured)):
+        replay_with_langfuse_export(
+            corpus_dir,
+            langfuse_base_url=_OFFHOST_BASE_URL,
+            langfuse_public_key=_PUBLIC_KEY,
+            langfuse_secret_key=_SECRET_KEY,
+            release=_RELEASE,
+            _id_exporter_override=InMemorySpanExporter(),
+        )
+
+
+def test_replay_offhost_base_url_without_opt_in_raises_before_any_setup(
+    tmp_path: Path, clean_policy_env: pytest.MonkeyPatch
+) -> None:
+    """A directly passed off-host base URL bypasses config's import check; the
+    function itself must fail closed, before the exporter or global provider exist."""
+    import opentelemetry.trace as otel_trace
+
+    from samantha_server.errors import MisconfiguredEnvironmentError
+
+    corpus_dir = _write_deterministic_scenario(tmp_path)
+    captured: dict[str, Any] = {}
+    provider_before = otel_trace._TRACER_PROVIDER
+
+    with pytest.raises(MisconfiguredEnvironmentError, match="langfuse_base_url"):
+        _replay_offhost(corpus_dir, captured)
+
+    assert captured == {}, "exporter must not be constructed when the policy raises"
+    assert otel_trace._TRACER_PROVIDER is provider_before
+
+
+def test_replay_offhost_with_opt_in_exports_and_logs(
+    tmp_path: Path,
+    clean_policy_env: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clean_policy_env.setenv("SAMANTHA_ALLOW_OFFHOST_CONTENT", "1")
+    corpus_dir = _write_deterministic_scenario(tmp_path)
+    captured: dict[str, Any] = {}
+
+    with caplog.at_level(logging.WARNING, logger="samantha_server.observability.otel"):
+        _replay_offhost(corpus_dir, captured)
+
+    assert captured["endpoint"] == _OFFHOST_ENDPOINT
+    assert any("SAMANTHA_ALLOW_OFFHOST_CONTENT" in r.getMessage() for r in caplog.records)
+
+
+def test_replay_offhost_starts_when_both_stamps_disabled(
+    tmp_path: Path, clean_policy_env: pytest.MonkeyPatch
+) -> None:
+    clean_policy_env.setenv("SAMANTHA_STAMP_PROMPT", "off")
+    clean_policy_env.setenv("SAMANTHA_STAMP_COMPLETION", "off")
+    corpus_dir = _write_deterministic_scenario(tmp_path)
+    captured: dict[str, Any] = {}
+
+    _replay_offhost(corpus_dir, captured)
+
+    assert captured["endpoint"] == _OFFHOST_ENDPOINT
+
+
+def test_replay_loopback_is_silent_and_unchanged(
+    tmp_path: Path,
+    clean_policy_env: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from samantha_server.scenarios.replay import replay_with_langfuse_export
+
+    corpus_dir = _write_deterministic_scenario(tmp_path)
+    captured: dict[str, Any] = {}
+
+    with (
+        patch(_OTLP_PATCH_TARGET, _make_fake_otlp_class(captured)),
+        caplog.at_level(logging.INFO, logger="samantha_server.observability.otel"),
+    ):
+        replay_with_langfuse_export(
+            corpus_dir,
+            langfuse_base_url=_BASE_URL,
+            langfuse_public_key=_PUBLIC_KEY,
+            langfuse_secret_key=_SECRET_KEY,
+            release=_RELEASE,
+            _id_exporter_override=InMemorySpanExporter(),
+        )
+
+    assert captured["endpoint"] == _ENDPOINT
+    assert not caplog.records

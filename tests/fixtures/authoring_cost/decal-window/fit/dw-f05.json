@@ -1,0 +1,20 @@
+{
+  "fixture_id": "DW-F05",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWF05, Synthetic",
+    "age": 35,
+    "sex": "F",
+    "specimen_type": "lumpectomy",
+    "anatomic_site": "left breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 5.5,
+    "ordered_tests": [
+      "H&E",
+      "HER2"
+    ],
+    "priority": "stat",
+    "billing_info_present": true,
+    "decalcified": true
+  }
+}

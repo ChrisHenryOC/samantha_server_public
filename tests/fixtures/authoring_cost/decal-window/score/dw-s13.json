@@ -1,0 +1,19 @@
+{
+  "fixture_id": "DW-S13",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWS13, Synthetic",
+    "age": 73,
+    "sex": "F",
+    "specimen_type": "mastectomy",
+    "anatomic_site": "right breast, retroareolar",
+    "fixative": "formalin",
+    "ordered_tests": [
+      "H&E",
+      "Ki-67"
+    ],
+    "priority": "routine",
+    "billing_info_present": false,
+    "decalcified": true
+  }
+}

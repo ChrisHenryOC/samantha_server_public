@@ -8,10 +8,10 @@ doesn't need to recreate them.
 
 from __future__ import annotations
 
-import json as _json
 from unittest.mock import MagicMock
 
 from samantha_server.llm.client import LLMResponse
+from tests.llm.query_response_helpers import free_answer_json
 
 _STUB_MODEL_ID: str = "stub-model"
 
@@ -39,20 +39,13 @@ def make_stub_llm(response_text: str) -> MagicMock:
 
 
 def make_stub_llm_json(order_ids: list[str]) -> MagicMock:
-    """Return a stub LLMClient whose complete_json() returns valid QueryResponseV1 JSON.
+    """Return a stub LLMClient whose complete_json() returns valid QueryResponseV2 JSON.
 
     Suitable for SAMANTHA_LLM_OUTPUT_MODE=json tests. The response includes the
     given order_ids so the primary assertion path (parsed_order_ids set-containment)
     succeeds for fixtures with those expected IDs.
     """
-    payload = _json.dumps(
-        {
-            "answer_type": "order_list",
-            "order_ids": order_ids,
-            "reasoning": "test stub response",
-            "caveats": "",
-        }
-    )
+    payload = free_answer_json("order_list", order_ids, reasoning="test stub response")
     mock = MagicMock()
     mock.model_id = _STUB_MODEL_ID
     _free_resp = LLMResponse(

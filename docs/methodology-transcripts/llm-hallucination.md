@@ -14,6 +14,16 @@ prior mastectomy, biopsy/breast, in-tolerance formalin) with the
 in-process LLM fake substituted for the production MLX model;
 receipts signed under a dummy key.
 
+> **Historical: the Stage B path described here has been removed.** The
+> Stage A/B grounding machinery (the `propose_transition` wrapper,
+> `handle_grounded_check`, `GroundedVerdict` and the `STAGE_B_*`
+> refusals) had no production caller and was deleted as unwired. The
+> live entry point is
+> [`dispatch_event()`](../../samantha_server/api/routing.py), which
+> routes to the deterministic engine or one of the LLM handlers and
+> never asks the model to propose a rule. This transcript is kept as a
+> record of the design; the code it names no longer exists.
+>
 > **Phase 1 vs. Phase 2 transcript shape.** Phase 2 picks one canonical
 > scenario per *category*. This transcript covers the *Stage B refusal*
 > flow, the most defence-in-depth-flavoured of the three: the LLM has
@@ -108,10 +118,9 @@ Routing:
    pick, `propose_transition` invokes `handle_grounded_check` with
    the *picked* rule plus the *alternatives* tuple. The judge
    re-reads the skill body and the safe-context and votes on whether
-   the pick is grounded. (Stage B lives in
-   [`samantha_server/tools/propose_transition.py`](../../samantha_server/tools/propose_transition.py),
-   not in the router-shim's
-   [`route()`](../../samantha_server/llm/router.py).)
+   the pick is grounded. (Stage B lived in the since-removed
+   `propose_transition` wrapper, not in the since-removed router-shim's
+   `route()`.)
 
 This transcript captures step 5.
 
@@ -253,9 +262,8 @@ Critically: the LLM's mis-pick (`ACC-006`) is **not** applied —
 Stage B verdict's job is to refuse, not to fix.
 
 `latency_us` on the receipt is hardcoded to `0`. Refusal decisions
-are synthetic — `_make_refusal_decision`
-([`propose_transition.py`](../../samantha_server/tools/propose_transition.py))
-doesn't preserve the judge-call wall time on the receipt; the timing
+are synthetic — `_make_refusal_decision` (called from the
+since-removed `propose_transition.py`) doesn't preserve the judge-call wall time on the receipt; the timing
 signal lives in observability backends (e.g. Langfuse), not in the
 signed audit trail.
 

@@ -1,0 +1,31 @@
+{
+  "fields": [
+    "ordered_tests",
+    "specimen_type",
+    "fixation_time_hours"
+  ],
+  "questions": {
+    "HC-001.q1": {
+      "instructions": "Does ordered_tests contain an element that is exactly HER2 (case-insensitive, ignoring surrounding whitespace)?",
+      "criteria": {
+        "true": "One element of ordered_tests, after trimming and ignoring case, is exactly HER2.",
+        "false": "No element is exactly HER2. Elements that only mention HER2 inside a longer name, such as HER2/neu FISH, HER2 FISH, or HER-2, do not count; ordered_tests absent or empty is also No."
+      }
+    },
+    "HC-001.q2": {
+      "instructions": "Is specimen_type exactly core_biopsy (case-insensitive, ignoring surrounding whitespace)?",
+      "criteria": {
+        "true": "specimen_type, after trimming and ignoring case, is exactly core_biopsy.",
+        "false": "specimen_type is any other value, including core biopsy with a space, core_biopsy with a suffix, lumpectomy, or excision, or it is absent."
+      }
+    },
+    "HC-001.q3": {
+      "instructions": "Is fixation_time_hours recorded and strictly less than 8?",
+      "criteria": {
+        "true": "fixation_time_hours is a number below 8 (for example 7.5 or 0.25).",
+        "false": "fixation_time_hours is 8 or more (8 itself is No), or it is absent."
+      }
+    }
+  },
+  "combine": "and(HC-001.q1, HC-001.q2, HC-001.q3)"
+}

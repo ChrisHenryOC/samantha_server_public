@@ -1,0 +1,18 @@
+{
+  "fixture_id": "PS-S20",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS20, Synthetic",
+    "age": 56,
+    "sex": "M",
+    "specimen_type": "fna",
+    "anatomic_site": "right breast, retroareolar",
+    "fixative": "alcohol",
+    "fixation_time_hours": 72.0,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "routine",
+    "billing_info_present": true
+  }
+}

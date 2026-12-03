@@ -32,7 +32,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Final, TypedDict
 
-from samantha_server.scenarios.replay import (
+from samantha_server.scenarios.verdicts import (
     AccuracyReport,
     ScenarioVerdict,
     StepVerdict,

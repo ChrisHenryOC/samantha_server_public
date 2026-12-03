@@ -38,6 +38,7 @@ import pytest
 from samantha_server.models.context import Event, Order, SpecimenContext
 from samantha_server.queue.priority import EventPriority
 from samantha_server.receipts.signing import SignedReceipt
+from tests.llm.query_response_helpers import free_answer_json, order_row
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -73,7 +74,7 @@ def _make_pending_llm_review_ctx(order_id: str = "GH376-LLM-001") -> SpecimenCon
             patient_name=None,
             patient_sex="F",
             age=45,
-            specimen_type="frozen_section",
+            specimen_type="intraoperative_consult",
             anatomic_site="breast",
             fixative="formalin",
             fixation_time_hours=24.0,
@@ -107,7 +108,10 @@ def _make_clinical_query_ctx(order_id: str = "GH376-QR-001") -> SpecimenContext:
         flags=frozenset(),
         event=Event(
             event_type="clinical_query",
-            event_data={"query": "Which orders are pending?"},
+            event_data={
+                "query": "Which orders are pending?",
+                "orders": [order_row("ORD-GH385-001")],
+            },
             step_index=0,
         ),
     )
@@ -130,6 +134,7 @@ def _make_deps(*, llm_client: Any) -> dict[str, Any]:
         # skills_index stays real — the route resolves the skill body before
         # complete_json (an empty index would refuse as skill-unavailable).
         "rule_index": RuleIndex([]),
+        "rule_failed_catalog": {},
         "skills_index": discover(),
         "_written": written,
     }
@@ -582,16 +587,14 @@ def _make_specimen_review_success_stub(disposition: str) -> MagicMock:
 
 
 def _make_clinical_query_success_stub(order_id: str = "ORD-GH385-001") -> MagicMock:
-    """Stub LLMClient whose complete_json returns a well-formed QueryResponseV1.
+    """Stub LLMClient whose complete_json returns a well-formed QueryResponseV2.
 
     The returned order_ids list contains a single known ID so callers can assert
     the outcome without needing a full corpus fixture.
     """
     from samantha_server.llm.client import LLMResponse
 
-    payload = json.dumps(
-        {"answer_type": "order_list", "order_ids": [order_id], "reasoning": "test", "caveats": ""}
-    )
+    payload = free_answer_json("order_list", [order_id], reasoning="test")
     mock = MagicMock()
     mock.model_id = "stub-success-model"
     mock.complete_json.return_value = LLMResponse(
@@ -674,7 +677,7 @@ class TestGH385PositivePathDispatch:
     def test_clinical_query_success_stub_produces_query_response(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """clinical_query + well-formed QueryResponseV1 → outcome='query_response'."""
+        """clinical_query + well-formed QueryResponseV2 → outcome='query_response'."""
         from samantha_server import config
         from samantha_server.api.routing import dispatch_event
 

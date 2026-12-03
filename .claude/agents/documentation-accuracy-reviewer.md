@@ -2,10 +2,10 @@
 name: documentation-accuracy-reviewer
 description: Review documentation and code documentation accuracy
 tools: Glob, Grep, Read, Write, TodoWrite
-model: haiku
+model: sonnet
 ---
 
-Documentation specialist. See `_base-reviewer.md` for shared context and output format.
+Documentation specialist. First Read `.claude/agents/_base-reviewer.md` in full before reviewing: its Review Process (including reading the changed functions' callers and callees) and its Structured findings section are both mandatory, and searching it for one section is not enough.
 
 ## Focus Areas
 
@@ -20,7 +20,7 @@ Documentation specialist. See `_base-reviewer.md` for shared context and output 
 - Complex types properly documented
 
 **Spec Consistency:**
-- Code behavior matches spec documents in `docs/workflow/` and `docs/technical/`
+- Code behavior matches the spec and design documents under `docs/` (for example `docs/rules/`, `docs/rule-breakdown/`, `docs/design/`)
 - Rule catalog in code matches spec definitions
 - Data model (SQLite schema) matches spec table definitions
 - Prompt template matches spec skeleton
@@ -29,4 +29,4 @@ Documentation specialist. See `_base-reviewer.md` for shared context and output 
 - Vague or incomplete documentation
 - Missing docs for public interfaces
 - Inconsistencies between code and documentation
-- Markdown files pass linting from `markdownlint-cli2 --fix "**/*.md"`
+- Markdown that would fail `markdownlint-cli2` (flag it; you cannot run or fix it)
