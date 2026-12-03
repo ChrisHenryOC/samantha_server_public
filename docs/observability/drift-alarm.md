@@ -51,8 +51,8 @@ bounds apply together:
    oldest entry on overflow so the resident count stays bounded.
 
 Per-priority bucketing was considered and dropped — the alarm
-fires on the combined rate. Per-priority breakdowns belong on
-the dashboard, not in the alarm-firing path.
+fires on the combined rate. Per-priority breakdowns belong in
+trace queries, not in the alarm-firing path.
 
 ## Webhook contract
 
@@ -78,7 +78,7 @@ POSTs JSON to `DRIFT_ALARM_WEBHOOK_URL` with exactly four keys:
   bookkeeping; this field is for human-readable correlation only.
 
 No other keys are included. No PHI, no session IDs, no per-event-type
-breakdown. The dashboard owns breakdowns; the alarm is a
+breakdown. Trace queries own breakdowns; the alarm is a
 notification.
 
 ## No retry on failure (G21)
@@ -119,8 +119,9 @@ to investigate.
 Operators tuning the threshold for their deployment should:
 
 1. Run with the default for a one-week observation window.
-2. Read the empirical 95th-percentile rate from the dashboard
-   `LLM-call rate` panel.
+2. Compute the empirical 95th-percentile hourly LLM-call rate from
+   Langfuse: per hour, the share of production `samantha_server.event`
+   spans whose `metadata.routing_path` is `llm`.
 3. Set the threshold to `max(observed_p95 + 0.02, 0.05)`. The
    `+0.02` buffer is a 2-percentage-point cushion above the
    measured 95th-percentile so routine variance never trips the

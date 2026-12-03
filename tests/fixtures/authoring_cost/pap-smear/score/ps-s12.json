@@ -1,0 +1,19 @@
+{
+  "fixture_id": "PS-S12",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS12, Synthetic",
+    "age": 60,
+    "sex": "M",
+    "specimen_type": "cell_block",
+    "anatomic_site": "right breast, 2 o'clock",
+    "fixative": "formalin",
+    "fixation_time_hours": 48.0,
+    "ordered_tests": [
+      "H&E",
+      "Ki-67"
+    ],
+    "priority": "routine",
+    "billing_info_present": false
+  }
+}

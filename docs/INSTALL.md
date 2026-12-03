@@ -123,7 +123,7 @@ deterministic-only run still pings the LLM endpoint once and prints a non-fatal
 result is unaffected, but the flag keeps the no-LLM output clean.
 
 Drop `--include-category` to run the full corpus, but the LLM categories
-(`query`, `unknown_input`, `hallucination`) will error without a configured oMLX
+(`query`, `unknown_input`, `hallucination`, `llm_review`) will error without a configured oMLX
 server — that is Tier 2.
 
 ## Tier 2 — The LLM path (optional, Apple Silicon)
@@ -146,6 +146,27 @@ Alternatively, download the macOS `.dmg` from the
 [releases page](https://github.com/jundot/omlx/releases) (note: the app alone
 does not install the `omlx` CLI), or install from source per the oMLX README.
 
+**The validated install is oMLX v0.6.4 from source, with the `grammar` extra.**
+Every v0.2 accuracy number was measured on it. Homebrew installs whatever
+release is current, which has not been validated here. The `grammar` extra adds
+xgrammar, which makes oMLX enforce the response schema at decode time; it pulls
+in `torch` (about 2 GB). To reproduce the validated setup:
+
+```bash
+git clone https://github.com/jundot/omlx.git omlx-0.6.4
+cd omlx-0.6.4
+git checkout v0.6.4
+uv venv
+uv pip install -e '.[grammar]'
+```
+
+Then use `.venv/bin/omlx` from that checkout wherever this guide says `omlx`.
+Without xgrammar, oMLX falls back to injecting the schema into the prompt and
+sends a `Warning` header; `samantha_server` detects that and refuses the answer
+with a signed receipt rather than trusting unenforced output. To check
+enforcement on your install and model, see
+[`docs/llm/omlx-capabilities.md`](llm/omlx-capabilities.md#reproducing).
+
 ### 2b. Download a model and start the server
 
 Start the server (default port **8000**):
@@ -160,9 +181,15 @@ downloader to fetch an MLX-format model. Two options:
 - **Light, for a quick smoke test:** `mlx-community/Llama-3.2-3B-Instruct-4bit`
   (this is also `samantha_server`'s default `LLM_MODEL_PATH`).
 - **Recommended baseline:** `Qwen3-Next-80B-A3B-Instruct-4bit`. This is the
-  validated baseline (full-corpus N=5 ≈ 147/149), but it needs **~45 GB
-  resident, verified on 64 GB unified memory**. On smaller machines, use the
-  light model.
+  v0.2 control model, but it needs **~45 GB resident, verified on 64 GB unified
+  memory**. On smaller machines, use the light model.
+
+In v0.2 four models reach 151/151: `Qwen3-Next-80B-A3B-Instruct-4bit`,
+`gemma-4-31b-it-4bit`, `Qwen3.8-27B-MLX-4bit`, and `Qwen3.6-35B-A3B-4bit`. That
+is one frozen configuration: oMLX v0.6.4 with the grammar on, five sweeps (N=5),
+temperature 0, every fixture passing in all five. The corpus is curated and the
+prompts were tuned against it, so it is not a deployment failure rate. The light
+model is for checking the plumbing and has no accuracy claim.
 
 The OpenAI-compatible endpoint is then `http://localhost:8000/v1`.
 
@@ -183,12 +210,20 @@ LLM_MODEL_NAME="Llama-3.2-3B-Instruct-4bit"
 this is validated at import. A default `omlx serve` needs no authentication; if
 you started oMLX with `--api-key`, also set `LLM_OMLX_AUTH_TOKEN` to that value.
 
+**Model profiles.** Per-model decoding and transport settings live in
+[`samantha_server/llm/model_profiles.py`](../samantha_server/llm/model_profiles.py),
+keyed on the exact served model id in `LLM_MODEL_NAME` (so set it to the id oMLX
+serves, for example `Qwen3-Next-80B-A3B-Instruct-4bit`). A profile holds knobs
+only, never a per-model prompt, and receipts record its version. The replay
+harness runs an unprofiled model on defaults and flags it in its report; the
+served API refuses an unprofiled model at startup.
+
 ### 2d. Run the LLM-path replay
 
 ```bash
 uv run python -m samantha_server.scenarios.replay \
   tests/fixtures/scenarios/ \
-  --include-category query,unknown_input,hallucination \
+  --include-category query,unknown_input,hallucination,llm_review \
   --n-sweeps 5 --progress
 ```
 
@@ -218,7 +253,18 @@ The server must satisfy three contracts the client depends on:
 3. Responses include `usage.prompt_tokens` and `usage.completion_tokens`.
 
 [Ollama](https://ollama.com) satisfies all three (it does grammar-constrained
-structured output via llama.cpp). To use it:
+structured output via llama.cpp).
+
+The grammar check does not carry over. `samantha_server` learns whether the
+schema was enforced from oMLX itself: it reads the engine version from oMLX's
+`/openapi.json` at startup and treats a `Warning` header on a response as "not
+enforced". On any other server the engine version is unknown, so every response
+records `grammar_enforced` as unknown (not `true`), and the refusal for
+unenforced output cannot fire. If that server silently ignores
+`response_format`, you see parse failures and refusals instead. The v0.2
+numbers all require the grammar on, so none of them apply to another backend.
+
+To use it:
 
 ```bash
 # Install Ollama (see https://ollama.com/download), then pull a model:
@@ -243,8 +289,10 @@ Then run the replay exactly as in step 2d.
 > `LLM_MAX_TOKENS` is too small, the budget is spent reasoning and
 > `message.content` comes back empty, which the harness treats as a refusal. Keep
 > `LLM_MAX_TOKENS` at the default (2048) or higher, or prefer a non-thinking
-> instruct model. oMLX's per-model `enable_thinking=False` handling is not applied
-> to arbitrary Ollama tags.
+> instruct model. On oMLX v0.6.4 with the grammar on, the thinking models tested
+> in v0.2 never emitted reasoning: the grammar made them write the JSON straight
+> away, so no model profile turns thinking off. That finding is specific to oMLX
+> with the grammar on and does not carry to Ollama.
 >
 > **The same model can route differently across backends.** Accuracy is a function
 > of the (server, model build) pair, not the model name alone. The same model can
@@ -258,8 +306,9 @@ Then run the replay exactly as in step 2d.
 ## Tier 3 — Development gate (optional)
 
 The repo carries the maintainer's local gate. It is included to document the
-development workflow, not as a turnkey setup — note that `scripts/ci/run.sh`
-probes a live oMLX server, so it expects Tier 2 to be running.
+development workflow, not as a turnkey setup. It does not need Tier 2: the
+default test suite excludes the tests that call a live model (marked
+`live_llm` and `local_omlx`; select them with `-m` when oMLX is running).
 
 Enable the tracked git hooks and install the non-Python gate tools once per
 clone:

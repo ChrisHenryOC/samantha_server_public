@@ -67,7 +67,8 @@ disambiguating an anatomic_site value rather than a specimen_type.
 **Accept** (`"accepted"`) — the site is breast-cancer-relevant tissue:
 - Sites that are part of breast cancer staging or pathology workup,
   e.g. axillary lymph node (sentinel/dissection), nipple, areolar
-  complex, chest wall (in recurrence context), skin overlying breast.
+  complex, skin overlying breast; chest wall, when the ordered tests
+  indicate breast workup (ER, PR, HER2, Breast IHC Panel).
 - When in doubt about a site that is breast-adjacent and the order
   context (specimen_type + ordered_tests) supports breast workflow,
   prefer `"accepted"`.
@@ -82,6 +83,8 @@ disambiguating an anatomic_site value rather than a specimen_type.
   acronyms).
 - Sites where the appropriate disposition depends on clinical context
   beyond what's in the order data.
+- Chest wall when the ordered tests include none of the breast-workup
+  tests named under Accept (ER, PR, HER2, Breast IHC Panel).
 
 Worked example — opaque internal lab code as `anatomic_site`. Codes
 shaped like letters-digit-suffix (e.g. `AB-7-bx`, `LC-2-fnp`) carry no

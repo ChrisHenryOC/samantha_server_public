@@ -249,7 +249,7 @@ class TestExitCodeFlaky:
         (subdir / "sc-mm-02.json").write_text(json.dumps(fixture2, indent=2))
 
         # Build a report where every individual sweep passes (included_accuracy=1.0).
-        # We'll patch _aggregate_n_sweep_reports to return a flaky result so that
+        # We'll patch aggregate_n_sweep_reports to return a flaky result so that
         # the test exercises the exit-code teeth without needing a complex corpus.
         verdict_pass_01 = _make_verdict("SC-MM-01", passed=True)
         verdict_pass_02 = _make_verdict("SC-MM-02", passed=True)
@@ -275,12 +275,12 @@ class TestExitCodeFlaky:
             call_count += 1
             return report_all_pass
 
-        # Patch _aggregate_n_sweep_reports to return a flaky result
+        # Patch aggregate_n_sweep_reports to return a flaky result
         flaky_aggregate = {"SC-MM-01": (3, 3), "SC-MM-02": (2, 3)}
 
         with (
             patch.object(replay_module, "replay", side_effect=fake_replay_all_pass),
-            patch.object(replay_module, "_aggregate_n_sweep_reports", return_value=flaky_aggregate),
+            patch.object(replay_module, "aggregate_n_sweep_reports", return_value=flaky_aggregate),
         ):
             exit_code = replay_module.main([str(tmp_path), "--n-sweeps=3"])
 
@@ -331,7 +331,7 @@ class TestPartialSweepHeader:
 
 
 # ---------------------------------------------------------------------------
-# Slice 5: ValueError from _aggregate_n_sweep_reports handled gracefully in main()
+# Slice 5: ValueError from aggregate_n_sweep_reports handled gracefully in main()
 # ---------------------------------------------------------------------------
 
 
@@ -339,7 +339,7 @@ class TestAggregatorValueErrorHandling:
     def test_aggregator_value_error_no_traceback_nonzero_exit(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        """When _aggregate_n_sweep_reports raises ValueError, main() emits a WARNING
+        """When aggregate_n_sweep_reports raises ValueError, main() emits a WARNING
         to stderr (not a traceback) and exits non-zero."""
         _write_deterministic_scenario(tmp_path)
 
@@ -349,7 +349,7 @@ class TestAggregatorValueErrorHandling:
             patch.object(replay_module, "replay", return_value=report),
             patch.object(
                 replay_module,
-                "_aggregate_n_sweep_reports",
+                "aggregate_n_sweep_reports",
                 side_effect=ValueError("Corpus stability mismatch: scenario sets differ."),
             ),
         ):
@@ -376,7 +376,7 @@ class TestAggregatorValueErrorHandling:
             patch.object(replay_module, "replay", return_value=report),
             patch.object(
                 replay_module,
-                "_aggregate_n_sweep_reports",
+                "aggregate_n_sweep_reports",
                 side_effect=ValueError("sets differ"),
             ),
         ):

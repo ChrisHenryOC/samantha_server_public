@@ -22,7 +22,8 @@
     "surepath",
     "brushing",
     "washing",
-    "swab"
+    "swab",
+    "frozen_section"
   ],
   "anatomic_site": [
     "breast",

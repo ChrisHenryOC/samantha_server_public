@@ -1,0 +1,18 @@
+{
+  "fixture_id": "PS-S01",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS01, Synthetic",
+    "age": 76,
+    "sex": "F",
+    "specimen_type": "ThinPrep",
+    "anatomic_site": "right breast, 2 o'clock",
+    "fixative": "formalin",
+    "fixation_time_hours": 24.0,
+    "ordered_tests": [
+      "ER"
+    ],
+    "priority": "routine",
+    "billing_info_present": false
+  }
+}

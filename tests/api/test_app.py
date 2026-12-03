@@ -175,3 +175,15 @@ def test_app_receipts_list_route_registered() -> None:
     app = create_app()
     paths = [route.path for route in app.routes]  # type: ignore[attr-defined]
     assert "/receipts" in paths
+
+
+def test_create_app_version_matches_pyproject() -> None:
+    """create_app() reports the version pyproject.toml declares, not a literal."""
+    import tomllib
+    from pathlib import Path
+
+    from samantha_server.api.app import create_app
+
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    expected = tomllib.loads(pyproject.read_text())["project"]["version"]
+    assert create_app().version == expected

@@ -1,0 +1,19 @@
+{
+  "fixture_id": "DW-F10",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWF10, Synthetic",
+    "age": 84,
+    "sex": "F",
+    "specimen_type": "excision",
+    "anatomic_site": "left breast",
+    "fixative": "10% neutral buffered formalin",
+    "fixation_time_hours": 55.0,
+    "ordered_tests": [
+      "H&E",
+      "HER2"
+    ],
+    "priority": "stat",
+    "billing_info_present": false
+  }
+}

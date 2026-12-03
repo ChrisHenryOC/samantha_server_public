@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 from samantha_server.api.receipt_writer import ReceiptWriterProtocol
 from samantha_server.llm.client import LLMResponse
 from samantha_server.receipts.signing import SignedReceipt
+from tests.llm.query_response_helpers import free_answer_json
 
 
 class SpyReceiptWriter(ReceiptWriterProtocol):
@@ -94,14 +95,14 @@ def make_minimal_app_state():  # type: ignore[no-untyped-def]
 
 # Canned JSON response for tests that exercise handle_clinical_query in json mode.
 # answer_type=no_orders keeps the fixture simple and avoids any order-ID assertions.
-_CANNED_JSON_TEXT = '{"answer_type":"no_orders","order_ids":[],"reasoning":"","caveats":""}'
+_CANNED_JSON_TEXT = free_answer_json("no_orders")
 
 
 def _make_mock_llm_client(text: str = "Test response.") -> MagicMock:
     """Return a MagicMock with model_id + complete() and complete_json() stubs.
 
     complete() returns a stub LLMResponse with the given text (free_text mode).
-    complete_json() returns a stub LLMResponse with a valid QueryResponseV1 JSON
+    complete_json() returns a stub LLMResponse with a valid QueryResponseV2 JSON
     payload (json mode default). Tests that exercise mode-specific behavior should
     construct their own mock or override the return_value directly.
     """

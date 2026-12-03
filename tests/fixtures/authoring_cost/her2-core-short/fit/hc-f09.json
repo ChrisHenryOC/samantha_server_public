@@ -1,0 +1,18 @@
+{
+  "fixture_id": "HC-F09",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-HCF09, Synthetic",
+    "age": 51,
+    "sex": "F",
+    "specimen_type": "CORE_BIOPSY",
+    "anatomic_site": "left axillary lymph node",
+    "fixative": "formalin",
+    "fixation_time_hours": 6.5,
+    "ordered_tests": [
+      "her2"
+    ],
+    "priority": "routine",
+    "billing_info_present": true
+  }
+}

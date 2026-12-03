@@ -1,0 +1,18 @@
+{
+  "fixture_id": "PS-S15",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS15, Synthetic",
+    "age": 65,
+    "sex": "M",
+    "specimen_type": "mastectomy",
+    "anatomic_site": "right breast",
+    "fixative": "formalin",
+    "fixation_time_hours": null,
+    "ordered_tests": [
+      "ER"
+    ],
+    "priority": "stat",
+    "billing_info_present": false
+  }
+}

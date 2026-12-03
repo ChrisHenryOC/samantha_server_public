@@ -1,0 +1,19 @@
+{
+  "fixture_id": "AP-07",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-AP07, Synthetic",
+    "age": 47,
+    "sex": "F",
+    "specimen_type": "resection",
+    "anatomic_site": "lung",
+    "fixative": "formalin",
+    "fixation_time_hours": 24.0,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "clinical_history": "NSCLC stage IIIA, post-induction chemoradiotherapy, lobectomy specimen; evaluate for major pathologic response."
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "fixture_id": "PS-F01",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSF01, Synthetic",
+    "age": 55,
+    "sex": "M",
+    "anatomic_site": "right breast, retroareolar",
+    "fixative": "formalin",
+    "fixation_time_hours": 36.0,
+    "ordered_tests": [
+      "H&E",
+      "HER2"
+    ],
+    "priority": "routine",
+    "billing_info_present": true
+  }
+}

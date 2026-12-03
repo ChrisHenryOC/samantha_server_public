@@ -19,6 +19,7 @@ from samantha_server.scenarios.replay import (
     PredictedOutput,
     StepVerdict,
 )
+from tests.llm.query_response_helpers import free_answer_json, order_row
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -593,6 +594,52 @@ class TestVerdictForStepLLMReview:
             f"disposition must yield invalid_json; got {verdict.status!r}"
         )
 
+    @pytest.mark.parametrize(
+        ("refusal_reason", "expected_status"),
+        [
+            ("STAGE_PRE_TRUNCATED", "invalid_json"),
+            ("STAGE_PRE_GRAMMAR_UNENFORCED", "mismatch_disposition"),
+        ],
+    )
+    def test_llm_review_content_refusal_never_passes(
+        self, rule_index: object, refusal_reason: str, expected_status: str
+    ) -> None:
+        """A truncated (format) or unenforced-grammar (wrong answer) specimen
+        review refusal on an llm_disposition step is a content failure, never a
+        structural pass, and the diagnostic names the refusal reason.
+        """
+        from unittest.mock import MagicMock
+
+        from samantha_server.engine.decision import EngineDecision, RefusalTrace
+        from samantha_server.scenarios.replay import _verdict_for_step
+
+        step = self._make_step(expected_next_state="PENDING_LLM_REVIEW", llm_disposition="accepted")
+        refusal = RefusalTrace(
+            refusal_reason=refusal_reason,  # type: ignore[arg-type]
+            refusal_stage="PRE",
+            judge_verdict=None,
+            alternatives=(),
+        )
+        d = MagicMock(spec=EngineDecision)
+        d.next_state = "PENDING_LLM_REVIEW"
+        d.applied_rule_id = None
+        d.flags_added = ()
+        d.flags_cleared = ()
+        d.also_matched = ()
+        d.latency_us = 100
+        d.decision_traces = (refusal,)
+        verdict = _verdict_for_step(
+            "SC-TEST",
+            step,  # type: ignore[arg-type]
+            d,  # type: ignore[arg-type]
+            "PENDING_LLM_REVIEW",
+            frozenset(),
+            "llm",
+            rule_index=rule_index,  # type: ignore[arg-type]
+        )
+        assert verdict.status == expected_status
+        assert verdict.content_diagnostic == f"refusal_reason={refusal_reason}"
+
     def test_llm_review_refusal_operational_does_not_yield_invalid_json(
         self, rule_index: object
     ) -> None:
@@ -641,7 +688,7 @@ class TestVerdictForStepLLMReview:
 
 # Stub-LLM pattern for the receipt-based harness.
 # The real dispatch path calls handle_clinical_query → complete_json() and
-# parses the response as QueryResponseV1. To control the QueryTrace that ends
+# parses the response as QueryResponseV2. To control the QueryTrace that ends
 # up in the persisted receipt, we supply a stub LLMClient whose complete_json()
 # returns a crafted JSON text. No dispatch patching needed.
 
@@ -693,58 +740,32 @@ def _make_stateful_stub_llm(responses: list[str]) -> object:
 
 
 def _resp_order_list(order_ids: list[str]) -> str:
-    """Craft a QueryResponseV1 JSON text that parses to answer_type='order_list'."""
-    import json
-
-    return json.dumps(
-        {"answer_type": "order_list", "reasoning": "", "order_ids": order_ids, "caveats": ""}
-    )
+    """Craft a QueryResponseV2 JSON text that parses to answer_type='order_list'."""
+    return free_answer_json("order_list", order_ids)
 
 
 def _resp_order_status(*order_ids: str) -> str:
-    """Craft a QueryResponseV1 JSON text that parses to answer_type='order_status'.
+    """Craft a QueryResponseV2 JSON text that parses to answer_type='order_status'.
 
     Accepts one or more order_ids so a test can send the SAME id set the fixture
     expects while only the answer_type differs (isolating the answer_type check).
     """
-    import json
-
-    return json.dumps(
-        {
-            "answer_type": "order_status",
-            "reasoning": "",
-            "order_ids": list(order_ids),
-            "caveats": "",
-        }
-    )
+    return free_answer_json("order_status", order_ids)
 
 
 def _resp_no_orders() -> str:
-    """Craft a QueryResponseV1 JSON text that parses to answer_type='no_orders'."""
-    import json
-
-    return json.dumps({"answer_type": "no_orders", "reasoning": "", "order_ids": [], "caveats": ""})
+    """Craft a QueryResponseV2 JSON text that parses to answer_type='no_orders'."""
+    return free_answer_json("no_orders")
 
 
 def _resp_uncertain() -> str:
-    """Craft a QueryResponseV1 JSON text that parses to answer_type='uncertain'."""
-    import json
-
-    return json.dumps({"answer_type": "uncertain", "reasoning": "", "order_ids": [], "caveats": ""})
+    """Craft a QueryResponseV2 JSON text that parses to answer_type='uncertain'."""
+    return free_answer_json("uncertain")
 
 
 def _resp_prioritized_list(order_ids: list[str]) -> str:
-    """Craft a QueryResponseV1 JSON text that parses to answer_type='prioritized_list'."""
-    import json
-
-    return json.dumps(
-        {
-            "answer_type": "prioritized_list",
-            "reasoning": "",
-            "order_ids": order_ids,
-            "caveats": "",
-        }
-    )
+    """Craft a QueryResponseV2 JSON text that parses to answer_type='prioritized_list'."""
+    return free_answer_json("prioritized_list", order_ids)
 
 
 def _resp_json_decode_failure() -> str:
@@ -753,17 +774,19 @@ def _resp_json_decode_failure() -> str:
 
 
 def _resp_schema_violation() -> str:
-    """Return valid JSON that violates QueryResponseV1 schema → parse_failure='schema_violation'."""
+    """Return valid JSON that violates QueryResponseV2 schema → parse_failure='schema_violation'."""
+    return free_answer_json("INVALID_ANSWER_TYPE_XYZ")
+
+
+def _stub_named_order_ids(response_text: str) -> list[str]:
     import json
 
-    return json.dumps(
-        {
-            "answer_type": "INVALID_ANSWER_TYPE_XYZ",
-            "reasoning": "",
-            "order_ids": [],
-            "caveats": "",
-        }
-    )
+    try:
+        operation = json.loads(response_text)["operation"]
+    except (ValueError, KeyError, TypeError):
+        return []
+    ids = operation.get("order_ids", []) if isinstance(operation, dict) else []
+    return [i for i in ids if isinstance(i, str)]
 
 
 def _run_single_step_query_replay(
@@ -787,6 +810,11 @@ def _run_single_step_query_replay(
     rule_index = RuleIndex(load_rule_specs(specs_dir))
 
     assert isinstance(tmp_path, Path)
+    # A free_answer may only name orders in the request, so the request
+    # carries the orders the stubbed answer names; the content gate is under test.
+    named_ids = _stub_named_order_ids(response_text)
+    for event in scenario["events"]:
+        event["event_data"]["orders"] = [order_row(order_id) for order_id in named_ids]
     subdir = tmp_path / "query"
     subdir.mkdir(exist_ok=True)
     (subdir / filename).write_text(json.dumps(scenario))
@@ -803,7 +831,7 @@ class TestQueryContentGate:
 
     Migrated from stale dispatch-proxy injection to the receipt-based
     harness. Each test drives the real dispatch_event (via POST /events) with a
-    stub LLMClient whose complete_json() returns a crafted QueryResponseV1 JSON
+    stub LLMClient whose complete_json() returns a crafted QueryResponseV2 JSON
     text. The production handle_clinical_query parses it and persists the resulting
     QueryTrace in the in-memory receipt store; the harness reads it back and the
     content gate evaluates it. No dispatch patching required.
@@ -913,7 +941,7 @@ class TestQueryContentGate:
     def test_query_content_gate_schema_violation_yields_invalid_json(
         self, tmp_path: object
     ) -> None:
-        """Valid JSON that violates QueryResponseV1 (bad answer_type) → invalid_json.
+        """Valid JSON that violates QueryResponseV2 (bad answer_type) → invalid_json.
 
         Covers the schema_violation branch (handlers.py): the stub returns
         parseable JSON whose answer_type is not a valid AnswerType, so
@@ -1380,6 +1408,10 @@ class TestQueryContentGate:
             "expected_output": {"order_ids": ["ORD-001"]},
         }
 
+        # Each request carries the order its stubbed answer names.
+        for event, order_id in zip(scenario["events"], ["ORD-001", "ORD-BOGUS"], strict=True):
+            event["event_data"]["orders"] = [order_row(order_id)]
+
         specs_dir = Path(__file__).resolve().parents[2] / "samantha_server" / "rules" / "specs"
         rule_index = RuleIndex(load_rule_specs(specs_dir))
 
@@ -1652,6 +1684,108 @@ class TestOrderListAnswerTypeGate:
         verdict = report.scenario_verdicts[0]
         assert verdict.status == "pass", f"Expected pass, got {verdict.status!r}"
 
+    def test_order_list_fixture_wrong_answer_type_diagnostic_reports_matching_ids(
+        self, tmp_path: object
+    ) -> None:
+        """The wrong-answer-type diagnostic must also report the parsed IDs.
+
+        Uses order_status as the wrong type (prioritized_list became an accepted
+        answer on order_list fixtures under Q2 / P2.A).
+
+        Previously the diagnostic named only expected_order_ids, leaving an
+        operator unable to tell whether the model at least identified the right
+        orders despite using the wrong answer_type shape.
+        """
+        from pathlib import Path
+
+        assert isinstance(tmp_path, Path)
+        scenario = self._order_list_scenario(order_ids=["ORD-001", "ORD-002"])
+        report = _run_single_step_query_replay(
+            tmp_path,
+            scenario,
+            _resp_order_status("ORD-001", "ORD-002"),
+            filename="qry-gh231-f1-01.json",
+        )
+        verdict = report.scenario_verdicts[0]
+        assert verdict.status == "fail"
+        step_verdict = verdict.step_verdicts[0]
+        assert step_verdict.status == "mismatch_query_response"
+        content_diag = step_verdict.content_diagnostic
+        assert content_diag is not None
+        assert "parsed_order_ids=['ORD-001', 'ORD-002']" in content_diag, (
+            f"Diagnostic must name parsed_order_ids: {content_diag!r}"
+        )
+        assert "ids_match=true" in content_diag, (
+            f"Diagnostic must report ids_match=true: {content_diag!r}"
+        )
+
+    def test_order_list_fixture_wrong_answer_type_diagnostic_reports_mismatched_ids(
+        self, tmp_path: object
+    ) -> None:
+        """ids_match must be false when the parsed ID set is also wrong."""
+        from pathlib import Path
+
+        assert isinstance(tmp_path, Path)
+        scenario = self._order_list_scenario(order_ids=["ORD-001", "ORD-002"])
+        report = _run_single_step_query_replay(
+            tmp_path,
+            scenario,
+            _resp_order_status("ORD-001"),
+            filename="qry-gh231-f1-01.json",
+        )
+        verdict = report.scenario_verdicts[0]
+        assert verdict.status == "fail"
+        step_verdict = verdict.step_verdicts[0]
+        assert step_verdict.status == "mismatch_query_response"
+        content_diag = step_verdict.content_diagnostic
+        assert content_diag is not None
+        assert "ids_match=false" in content_diag, (
+            f"Diagnostic must report ids_match=false: {content_diag!r}"
+        )
+
+    def test_order_list_fixture_accepts_prioritized_list_with_same_id_set(
+        self, tmp_path: object
+    ) -> None:
+        """Q2 / P2.A: prioritized_list answers an order_list fixture, graded by set equality.
+
+        The ID order is not graded: the reversed sequence still passes.
+        """
+        from pathlib import Path
+
+        assert isinstance(tmp_path, Path)
+        scenario = self._order_list_scenario(order_ids=["ORD-001", "ORD-002"])
+        report = _run_single_step_query_replay(
+            tmp_path,
+            scenario,
+            _resp_prioritized_list(["ORD-002", "ORD-001"]),
+            filename="qry-gh231-f1-01.json",
+        )
+        verdict = report.scenario_verdicts[0]
+        assert verdict.status == "pass", f"Expected pass, got {verdict.status!r}"
+
+    def test_order_list_fixture_prioritized_list_with_wrong_id_set_fails(
+        self, tmp_path: object
+    ) -> None:
+        """Q2 / P2.A: a prioritized_list with the wrong ID set fails on set equality."""
+        from pathlib import Path
+
+        assert isinstance(tmp_path, Path)
+        scenario = self._order_list_scenario(order_ids=["ORD-001", "ORD-002"])
+        report = _run_single_step_query_replay(
+            tmp_path,
+            scenario,
+            _resp_prioritized_list(["ORD-001"]),
+            filename="qry-gh231-f1-01.json",
+        )
+        verdict = report.scenario_verdicts[0]
+        assert verdict.status == "fail"
+        step_verdict = verdict.step_verdicts[0]
+        assert step_verdict.status == "mismatch_query_response"
+        content_diag = step_verdict.content_diagnostic
+        assert content_diag is not None
+        assert "expected_order_ids=['ORD-001', 'ORD-002']" in content_diag
+        assert "parsed_order_ids=['ORD-001']" in content_diag
+
 
 # ---------------------------------------------------------------------------
 # no_orders/uncertain gate branch
@@ -1825,25 +1959,17 @@ class TestNoOrdersUncertainGateGH231F6:
         red the suite (all other F-6 tests cover the wrong-answer_type arm).
 
         Produced via a stub that returns no_orders JSON with a non-empty order_ids list.
-        The QueryResponseV1 schema allows non-empty order_ids with no_orders answer_type
+        The QueryResponseV2 schema allows non-empty order_ids with no_orders answer_type
         (it only enforces the answer_type enum, not semantic cross-field constraints),
         so the stub can produce this combination.
         """
-        import json
         from pathlib import Path
 
         assert isinstance(tmp_path, Path)
         scenario = self._no_orders_scenario()
-        # Craft JSON that passes QueryResponseV1 validation but has non-empty order_ids
+        # Craft JSON that passes QueryResponseV2 validation but has non-empty order_ids
         # alongside no_orders answer_type — schema-valid but semantically wrong.
-        stub_response = json.dumps(
-            {
-                "answer_type": "no_orders",
-                "reasoning": "",
-                "order_ids": ["ORD-001"],
-                "caveats": "",
-            }
-        )
+        stub_response = free_answer_json("no_orders", ["ORD-001"])
         report = _run_single_step_query_replay(
             tmp_path,
             scenario,

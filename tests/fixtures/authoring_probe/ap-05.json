@@ -1,0 +1,19 @@
+{
+  "fixture_id": "AP-05",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-AP05, Synthetic",
+    "age": 45,
+    "sex": "F",
+    "specimen_type": "re_excision",
+    "anatomic_site": "breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 24.0,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "clinical_history": "Hx: neo-adjuvant tx completed 3 wks ago, clip in tumor bed."
+  }
+}

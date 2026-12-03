@@ -6,7 +6,7 @@ from typing import Any
 from pydantic import BaseModel, PrivateAttr, model_validator
 
 from samantha_server.canonicalization import canonicalize
-from samantha_server.models import SpecimenContext
+from samantha_server.models import FieldSource
 from samantha_server.primitives._cache import set_cached
 from samantha_server.primitives.trace import PrimitiveTrace
 
@@ -40,10 +40,10 @@ class InEnum(BaseModel, frozen=True):
         set_cached(self, "_canonical_values", canonical)
         return self
 
-    def evaluate(self, ctx: SpecimenContext) -> bool:
+    def evaluate(self, ctx: FieldSource) -> bool:
         return self._matches(ctx.field(self.field))
 
-    def trace(self, ctx: SpecimenContext) -> PrimitiveTrace:
+    def trace(self, ctx: FieldSource) -> PrimitiveTrace:
         actual = ctx.field(self.field)
         return PrimitiveTrace(
             primitive="InEnum",

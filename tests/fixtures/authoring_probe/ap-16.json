@@ -1,0 +1,19 @@
+{
+  "fixture_id": "AP-16",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-AP16, Synthetic",
+    "age": 56,
+    "sex": "F",
+    "specimen_type": "excision",
+    "anatomic_site": "right breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 24.0,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "clinical_history": "Status post adjuvant radiation in 2019 for a prior contralateral cancer."
+  }
+}

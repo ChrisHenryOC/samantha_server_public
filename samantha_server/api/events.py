@@ -267,7 +267,9 @@ async def post_events(
     from samantha_server.observability.otel import (
         ENVIRONMENT_PRODUCTION,
         PARENT_SPAN_NAME,
+        add_exception_type_event,
         stamp_trace_attributes,
+        start_type_only_span,
     )
     from samantha_server.observability.trace_context import TraceContext
 
@@ -279,7 +281,7 @@ async def post_events(
 
     tracer = trace.get_tracer("samantha_server")
 
-    with tracer.start_as_current_span(PARENT_SPAN_NAME) as span:
+    with start_type_only_span(tracer, PARENT_SPAN_NAME) as span:
         # Pre-dispatch: stamp engine-internal samantha.* keys and environment.
         # Canonical dashboard surface is langfuse.trace.metadata.*
         # via stamp_trace_attributes(TraceContext(environment=ENVIRONMENT_PRODUCTION)).
@@ -338,7 +340,7 @@ async def post_events(
             # without an explicit set_status the span shows as UNSET,
             # masking 503s in dashboards.
             span.set_status(trace.StatusCode.ERROR, "backpressure_rejection")
-            span.record_exception(rejection)
+            add_exception_type_event(span, rejection)
             return to_503_response(rejection)
 
         # Wait for the consumer to dispatch the event, with a configurable timeout.
@@ -350,7 +352,7 @@ async def post_events(
             # dashboards distinguish a successful dispatch from a
             # silently-timed-out one.
             span.set_status(trace.StatusCode.ERROR, "dispatch_timeout")
-            span.record_exception(exc)
+            add_exception_type_event(span, exc)
             return JSONResponse(
                 status_code=504,
                 content={

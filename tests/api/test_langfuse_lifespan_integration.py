@@ -4,14 +4,12 @@ Covers:
 
 - M10: ``build_app_state`` selects the correct probe type based on
   ``cfg.LANGFUSE_ENABLED`` (real probe vs stub).
-- M11: the ordering invariant — ``OTEL_EXPORTER_OTLP_HEADERS`` is
-  populated by the time ``build_app_state`` returns, i.e., before
-  any subsequent ``configure_otel`` would construct the OTLP
-  exporter.
+- M11: startup never writes the Langfuse credential to
+  ``os.environ``; the OTLP exporter receives it in memory instead.
 
 Both go through the production ``build_app_state`` factory rather
 than calling helpers in isolation, so a future refactor that
-reorders or drops the steps would be caught.
+reintroduces the env write would be caught.
 """
 
 from __future__ import annotations
@@ -95,30 +93,53 @@ def test_build_app_state_uses_real_probe_when_langfuse_enabled(
     assert result == {"reachable": True}
 
 
-def test_build_app_state_seeds_otlp_headers_before_returning(
+def _assert_no_authorization_in_environ(encoded_creds: str) -> None:
+    """No env var may carry an Authorization pair or the encoded credential."""
+    for name, value in os.environ.items():
+        assert encoded_creds not in value, f"credential leaked into os.environ[{name!r}]"
+    for pair in os.environ.get("OTEL_EXPORTER_OTLP_HEADERS", "").split(","):
+        assert not pair.strip().lower().startswith("authorization")
+
+
+def test_startup_does_not_write_authorization_to_environ(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """M11: OTEL_EXPORTER_OTLP_HEADERS is populated by the time build_app_state returns.
+    """(R5): build_app_state + configure_otel leave the credential out of os.environ.
 
-    A future refactor that moves ``_seed_langfuse_otlp_headers`` after
-    the probe construction (or drops the call entirely) would leave
-    the env var unset by the time ``configure_otel`` constructs the
-    OTLP exporter — silently dropping the auth header.
+    Child processes inherit the environment, so a header written there would
+    reach every subprocess the server spawns.
     """
+    from samantha_server.observability.otel import configure_otel
+
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_HEADERS", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", raising=False)
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")
 
-    _build_state(monkeypatch, tmp_path, enabled=True, public_key="pk-x", secret_key="sk-x")
+    state = _build_state(monkeypatch, tmp_path, enabled=True, public_key="pk-x", secret_key="sk-x")
+    configure_otel(state.counters)  # type: ignore[attr-defined]
 
-    encoded = base64.b64encode(b"pk-x:sk-x").decode("ascii")
-    expected = f"Authorization=Basic {encoded}"
-    assert os.environ["OTEL_EXPORTER_OTLP_HEADERS"] == expected
+    _assert_no_authorization_in_environ(base64.b64encode(b"pk-x:sk-x").decode("ascii"))
 
 
-def test_build_app_state_disabled_does_not_seed_otlp_headers(
+def test_startup_leaves_operator_non_auth_headers_untouched(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """M11 (negative): ENABLED=false → no OTEL_EXPORTER_OTLP_HEADERS write."""
+    """(R5): operator-set non-Authorization pairs remain, unmodified."""
+    from samantha_server.observability.otel import configure_otel
+
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "X-Tenant=lab")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")
+
+    state = _build_state(monkeypatch, tmp_path, enabled=True, public_key="pk-x", secret_key="sk-x")
+    configure_otel(state.counters)  # type: ignore[attr-defined]
+
+    assert os.environ["OTEL_EXPORTER_OTLP_HEADERS"] == "X-Tenant=lab"
+
+
+def test_build_app_state_disabled_does_not_touch_otlp_headers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ENABLED=false -> no OTEL_EXPORTER_OTLP_HEADERS write."""
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_HEADERS", raising=False)
 
     _build_state(monkeypatch, tmp_path, enabled=False)

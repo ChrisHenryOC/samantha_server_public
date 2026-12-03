@@ -1,0 +1,20 @@
+{
+  "fixture_id": "DW-S17",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWS17, Synthetic",
+    "age": 36,
+    "sex": "F",
+    "specimen_type": "biopsy",
+    "anatomic_site": "left axillary lymph node",
+    "fixative": "formalin",
+    "fixation_time_hours": null,
+    "ordered_tests": [
+      "PR",
+      "Ki-67"
+    ],
+    "priority": "routine",
+    "billing_info_present": false,
+    "decalcified": true
+  }
+}

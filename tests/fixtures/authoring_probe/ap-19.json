@@ -1,0 +1,19 @@
+{
+  "fixture_id": "AP-19",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-AP19, Synthetic",
+    "age": 59,
+    "sex": "F",
+    "specimen_type": "excision",
+    "anatomic_site": "breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 24.0,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "clinical_history": "Chemotherapy-naive; no systemic therapy before this excision."
+  }
+}

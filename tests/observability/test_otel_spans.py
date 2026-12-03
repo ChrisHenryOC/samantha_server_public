@@ -29,6 +29,7 @@ from samantha_server.api.events import _QueuePayload
 from samantha_server.llm.client import LLMResponse
 from samantha_server.queue.priority import EventPriority
 from tests.api.helpers import make_clinical_query_ctx_dict, make_consume_app_state
+from tests.llm.query_response_helpers import free_answer_json
 
 
 def _drive_one_event(state: Any) -> None:
@@ -101,7 +102,7 @@ def test_gen_ai_child_span_carries_required_attributes(
     from samantha_server.observability.otel import LLM_CHILD_SPAN_NAME
 
     _json_response = LLMResponse(
-        text='{"answer_type":"no_orders","order_ids":[],"reasoning":"","caveats":""}',
+        text=free_answer_json("no_orders"),
         input_tokens=42,
         output_tokens=7,
         model_id="test-model-v1",
@@ -146,7 +147,7 @@ def test_gen_ai_finish_reasons_omitted_when_response_lacks_field(
     from samantha_server.observability.otel import LLM_CHILD_SPAN_NAME
 
     _json_resp = LLMResponse(
-        text='{"answer_type":"no_orders","order_ids":[],"reasoning":"","caveats":""}',
+        text=free_answer_json("no_orders"),
         input_tokens=1,
         output_tokens=1,
         model_id="m",
@@ -174,6 +175,18 @@ def test_gen_ai_finish_reasons_omitted_when_response_lacks_field(
     assert "gen_ai.response.finish_reasons" not in attrs
 
 
+# Handlers copy these LLMResponse attributes onto the receipt trace, so a
+# duck-typed fake must carry them (values mirror LLMResponse's "unavailable" defaults).
+_PROVENANCE_FAKE: dict[str, object] = {
+    "engine_name": "unknown",
+    "engine_version": "unknown",
+    "grammar_enforced": None,
+    "chat_template_kwargs": None,
+    "json_schema_digest": None,
+    "profile_version": None,
+}
+
+
 def test_gen_ai_finish_reasons_present_when_response_has_field(
     otel_exporter: InMemorySpanExporter,
 ) -> None:
@@ -191,14 +204,17 @@ def test_gen_ai_finish_reasons_present_when_response_has_field(
         model_id="m",
         latency_us=1,
         finish_reasons=["stop"],
+        **_PROVENANCE_FAKE,
     )
     _json_resp = types.SimpleNamespace(
-        text='{"answer_type":"no_orders","order_ids":[],"reasoning":"","caveats":""}',
+        text=free_answer_json("no_orders"),
         input_tokens=1,
         output_tokens=1,
         model_id="m",
         latency_us=1,
         finish_reasons=["stop"],  # matches the contract under test
+        finish_reason="stop",
+        **_PROVENANCE_FAKE,
     )
     mock_llm = MagicMock()
     mock_llm.model_id = "test-model"
@@ -229,7 +245,7 @@ def test_parent_span_carries_required_samantha_attributes(
     from samantha_server.observability.otel import PARENT_SPAN_NAME
 
     _json_resp = LLMResponse(
-        text='{"answer_type":"no_orders","order_ids":[],"reasoning":"","caveats":""}',
+        text=free_answer_json("no_orders"),
         input_tokens=1,
         output_tokens=1,
         model_id="m",
@@ -329,3 +345,49 @@ def test_gen_ai_parse_failure_attribute_set_on_json_parse_failure(
         f"Expected gen_ai.parse_failure on parent span after JSON parse failure; attrs={attrs}"
     )
     assert attrs["gen_ai.parse_failure"] == "json_decode"
+
+
+@pytest.mark.parametrize("path", ["complete", "complete_json"])
+def test_profile_max_tokens_reaches_client_and_span(
+    otel_exporter: InMemorySpanExporter,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    """A profile's max_tokens is what the client gets AND what the span records.
+
+    The wrappers resolve ``max_tokens=None`` themselves and pass it explicitly,
+    so the client's own profile fallback never runs in production.
+    """
+    from types import MappingProxyType
+
+    from samantha_server import config as cfg
+    from samantha_server.llm import model_profiles
+    from samantha_server.observability.otel import (
+        LLM_CHILD_SPAN_NAME,
+        llm_complete_json_with_span,
+        llm_complete_with_span,
+    )
+
+    monkeypatch.setattr(cfg, "LLM_MODEL_NAME", "capped-model")
+    monkeypatch.setattr(
+        model_profiles,
+        "_PROFILES",
+        MappingProxyType({"capped-model": model_profiles.ModelProfile(version=2, max_tokens=321)}),
+    )
+    response = LLMResponse(text="{}", input_tokens=1, output_tokens=1, model_id="m", latency_us=1)
+    mock_llm = MagicMock()
+    mock_llm.complete.return_value = response
+    mock_llm.complete_json.return_value = response
+
+    if path == "complete":
+        llm_complete_with_span(mock_llm, "hi")
+        sent = mock_llm.complete.call_args.kwargs["max_tokens"]
+    else:
+        llm_complete_json_with_span(
+            mock_llm, [{"role": "user", "content": "hi"}], schema={}, schema_name="s"
+        )
+        sent = mock_llm.complete_json.call_args.kwargs["max_tokens"]
+
+    child = next(s for s in otel_exporter.get_finished_spans() if s.name == LLM_CHILD_SPAN_NAME)
+    assert sent == 321
+    assert (child.attributes or {})["gen_ai.request.max_tokens"] == 321

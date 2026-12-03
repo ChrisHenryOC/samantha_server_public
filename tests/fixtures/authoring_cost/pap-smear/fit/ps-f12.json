@@ -1,0 +1,18 @@
+{
+  "fixture_id": "PS-F12",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSF12, Synthetic",
+    "age": 56,
+    "sex": "F",
+    "specimen_type": "PAP_SMEAR",
+    "anatomic_site": "right breast, retroareolar",
+    "fixative": "formalin",
+    "fixation_time_hours": 6.0,
+    "ordered_tests": [
+      "ER"
+    ],
+    "priority": "rush",
+    "billing_info_present": true
+  }
+}

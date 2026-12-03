@@ -1,0 +1,19 @@
+{
+  "fixture_id": "AP-04",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-AP04, Synthetic",
+    "age": 44,
+    "sex": "F",
+    "specimen_type": "excision",
+    "anatomic_site": "left breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 24.0,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "clinical_history": "NEOADJUVANT endocrine therapy with letrozole for 6 months prior to excision."
+  }
+}

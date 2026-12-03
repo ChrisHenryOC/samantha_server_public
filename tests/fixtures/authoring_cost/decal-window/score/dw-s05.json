@@ -1,0 +1,20 @@
+{
+  "fixture_id": "DW-S05",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWS05, Synthetic",
+    "age": 25,
+    "sex": "F",
+    "specimen_type": "biopsy",
+    "anatomic_site": "left breast, upper outer quadrant",
+    "fixative": "alcohol",
+    "fixation_time_hours": 48.0,
+    "ordered_tests": [
+      "H&E",
+      "HER2"
+    ],
+    "priority": "rush",
+    "billing_info_present": false,
+    "decalcified": true
+  }
+}

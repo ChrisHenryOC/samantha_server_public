@@ -165,7 +165,7 @@ def test_query_routing_body_contains_order_status_guidance() -> None:
 
 
 def test_query_routing_body_contains_query_idioms() -> None:
-    """/ PR-219 #17: Skill body contains all 9 idiom rows in the Query Idioms section."""
+    """/ PR-219 #17: Skill body contains all 10 idiom rows in the Query Idioms section."""
     import re
 
     body = load("query-routing")
@@ -176,7 +176,7 @@ def test_query_routing_body_contains_query_idioms() -> None:
     )
     # PR-219 #21: drop the redundant body.lower() check; keep SAMPLE_PREP
     assert "SAMPLE_PREP" in body
-    # PR-219 #17: all 9 natural-language phrases must be present
+    # PR-219 #17: all 10 natural-language phrases must be present
     for phrase in (
         "ready for grossing",
         "in sample prep",
@@ -187,6 +187,7 @@ def test_query_routing_body_contains_query_idioms() -> None:
         "on hold",
         "waiting on external results",
         "needs pathologist attention",
+        "administrative hold",
     ):
         assert phrase in body, f"Idiom phrase {phrase!r} missing from Query Idioms section"
 
@@ -220,11 +221,11 @@ def test_query_routing_resulting_hold_describes_ordering_side_info() -> None:
 
     The old description said 'external information' — that is FISH_SEND_OUT semantics.
     """
+    # Anchor on the State Reference entry: there is an earlier mention of RESULTING_HOLD
+    # in the `state_class` bullet, which the bare-name anchor would have matched first.
     body = load("query-routing")
     # The RESULTING_HOLD section must mention MISSING_INFO_PROCEED to anchor the semantics.
-    assert "MISSING_INFO_PROCEED" in body.split("## Flag Reference")[0].split("RESULTING_HOLD")[
-        1
-    ].split("\n")[0] or ("MISSING_INFO_PROCEED" in _text_near("RESULTING_HOLD", body, after=200))
+    assert "MISSING_INFO_PROCEED" in _text_near("- `RESULTING_HOLD`:", body, after=300)
 
 
 def _text_near(anchor: str, text: str, after: int = 200) -> str:
@@ -296,6 +297,19 @@ def test_query_routing_on_hold_idiom_excludes_fish_send_out() -> None:
     assert "FISH_SEND_OUT" not in row, (
         f"FISH_SEND_OUT incorrectly present in 'on hold' idiom row: {row!r}"
     )
+
+
+def test_query_routing_administrative_hold_idiom_maps_to_hold_states() -> None:
+    """'administrative hold' idiom row maps to the two hold states, not FISH_SEND_OUT."""
+    import re
+
+    body = load("query-routing")
+    m = re.search(r'"administrative hold"[^\n]*', body)
+    assert m is not None, '"administrative hold" idiom row not found'
+    row = m.group(0)
+    assert "MISSING_INFO_HOLD" in row
+    assert "RESULTING_HOLD" in row
+    assert "FISH_SEND_OUT" not in row
 
 
 def test_query_routing_external_results_idiom_only_fish_send_out() -> None:
@@ -398,8 +412,9 @@ def test_query_routing_prioritized_list_documents_top_n_tier_inclusion() -> None
     # Bumped window from 2000 → 3000 to accommodate the new
     # LIS-pre-sort invariant paragraph added between the section heading
     # and the Top-N tier-inclusion rule. The window must reach the
-    # "Wrong answer" counter-example at the end of the section.
-    section = _text_near("### prioritized_list", body, after=3000)
+    # "Wrong answer" counter-example at the end of the section. Then
+    # 3000 → 3800 for the No-N rule, which sits before the Top-N rule.
+    section = _text_near("### prioritized_list", body, after=3800)
     lower = section.lower()
 
     # Paragraph name (mirrors "Field-not-in-prompt" anchor).
@@ -439,6 +454,30 @@ def test_query_routing_prioritized_list_documents_top_n_tier_inclusion() -> None
         "### prioritized_list section must include the 'Wrong answer' counter-example "
         "naming the tier-violation failure mode"
     )
+
+
+def test_query_routing_prioritized_list_no_n_means_every_match() -> None:
+    """A ranking query with no number means the full ranked list, no top-N cutoff.
+
+    Queries such as "do first" or "what order should I" carry no N. A 3B-active
+    model on oMLX 0.7.0 cut such a query to a self-chosen "top three".
+    """
+    body = load("query-routing")
+    start = body.find("### prioritized_list")
+    end = body.find("### no_orders")
+    assert start != -1 and end > start
+    section = body[start:end]
+    lower = section.lower()
+    assert "No-N rule" in section
+    assert "do first" in lower
+    assert "what order should i" in lower
+    assert "every matching order" in lower
+    # A singular "which order" asks for one order, not the list.
+    assert "singular" in lower
+    # The pre-sort step list, which the model is told to
+    # execute, must route a no-number query to the No-N rule too.
+    steps = section[section.find("**LIS pre-sort invariant.**") : section.find("Ranking rules")]
+    assert "No-N rule" in steps
 
 
 def test_query_routing_prioritized_list_documents_pre_sort_lis_invariant() -> None:
@@ -663,3 +702,136 @@ def test_query_routing_prioritized_list_documents_state_filtered_top_n() -> None
         "### prioritized_list state-filtered example must include a Wrong-answer "
         "counter-example naming the 'newer vs older within tier' failure shape (QR-022)"
     )
+
+
+# ---------------------------------------------------------------------------
+# Design record D12: the skill describes the operation response
+# ---------------------------------------------------------------------------
+
+_OPERATIONS = ("list_orders", "rank_orders", "order_status", "cannot_answer", "free_answer")
+_RULE_FAILED_ROW = (
+    "HER2 fixation time outside 6 to 72 h: an order with HER2 or the Breast IHC Panel "
+    "ordered whose recorded fixation time is under 6 h or over 72 h"
+)
+
+
+def _response_section(body: str) -> str:
+    start = body.index("### Response")
+    return body[start : body.index("### Behavior contract")]
+
+
+def test_query_routing_response_is_reasoning_then_operation() -> None:
+    """D1/D12: the response is `reasoning` first, then an `operation` with an `op`."""
+    section = _response_section(load("query-routing"))
+    assert section.index("`reasoning`") < section.index("`operation`")
+    assert "`op`" in section
+    for op in _OPERATIONS:
+        assert f"`{op}`" in section, f"operation {op!r} missing from the response section"
+
+
+def test_query_routing_response_drops_the_v1_top_level_fields() -> None:
+    """The V1 field list (answer_type, order_ids at the top level) is gone."""
+    body = load("query-routing")
+    assert "- `answer_type`: one of `" not in body
+    assert "- `order_ids`: array of order ID strings" not in body
+
+
+def test_query_routing_response_documents_the_where_filter() -> None:
+    """D2: every `where` field is named, with its null-means-no-constraint rule."""
+    section = _response_section(load("query-routing"))
+    for field in ("state", "state_class", "priority", "has_flags", "rule_failed"):
+        assert f"`{field}`" in section, f"where field {field!r} missing"
+    assert "null" in section.lower()
+
+
+def test_query_routing_chooses_operations_by_question_shape() -> None:
+    """D12.1: which operation to use for which kind of question."""
+    body = load("query-routing")
+    start = body.index("### Choosing an operation")
+    section = body[start : body.index("### Behavior contract")]
+    assert '"which orders' in section and "`list_orders`" in section
+    assert "`rank_orders`" in section and "top-N" in section
+    assert "ONE named order" in section and "`order_status`" in section
+    assert "`cannot_answer`" in section and "Field-not-in-prompt" in section
+    assert "`free_answer`" in section and "only when no operation fits" in section
+
+
+def test_query_routing_rule_failed_table_lists_acc_006() -> None:
+    """D5/D12.2: a table of allowlisted rules, ACC-006 with the D5 description."""
+    body = load("query-routing")
+    rows = [line for line in body.splitlines() if line.startswith("| `ACC-006`")]
+    assert len(rows) == 1
+    assert _RULE_FAILED_ROW in rows[0]
+
+
+def test_query_routing_order_list_sends_rule_questions_to_rule_failed() -> None:
+    """D12.2: a rule-defined requirement uses `rule_failed`, not a state or flag guess."""
+    body = load("query-routing")
+    section = body[body.index("### order_list") : body.index("### order_status")]
+    assert "`rule_failed`" in section
+    assert "fixation window" in section
+
+
+def test_query_routing_rule_ids_appear_only_as_rule_failed_values() -> None:
+    """D12.3: the old blanket ban on rule IDs is amended."""
+    body = load("query-routing")
+    assert "DO NOT propose state transitions, rule IDs, outcome codes, or flags" not in body
+    assert "only as a `rule_failed` value" in body
+
+
+def test_query_routing_idiom_currently_being_processed_is_state_class_active() -> None:
+    """D12.4: "currently being processed" / "active" map to `state_class: active`."""
+    body = load("query-routing")
+    rows = [line for line in body.splitlines() if "currently being processed" in line]
+    assert len(rows) == 1
+    assert "active" in rows[0] and "state_class" in rows[0]
+
+
+def test_query_routing_state_class_bullet_says_class_is_complete() -> None:
+    """The `state_class` bullet says the class is complete and `state` stays null."""
+    lines = load("query-routing").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("- `state_class`:"))
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("- `")),
+        len(lines),
+    )
+    bullet = " ".join(line.strip() for line in lines[start:end])
+    assert "complete" in bullet
+    assert "`ACCEPTED`" in bullet
+    assert "`MISSING_INFO_HOLD`" in bullet and "`RESULTING_HOLD`" in bullet
+    assert "leave `state` `null`" in bullet
+    # The model substituted its own `state` list for the class.
+    assert "write the active states out as a `state` list" in bullet
+    assert "in place of the class" in bullet
+
+
+def test_query_routing_active_idiom_row_leaves_state_null() -> None:
+    """The "active" idiom row says `state` stays `null`, in prose, not a parenthetical."""
+    body = load("query-routing")
+    row = next(line for line in body.splitlines() if "currently being processed" in line)
+    assert "`state_class: active`" in row
+    assert "`state`" in row and "`null`" in row
+    assert "`ACCEPTED`" in row
+    assert "never list the active states in `state`" in row
+    assert "(not a `state` list)" not in row
+
+
+def test_query_routing_ihc_staining_has_its_own_idiom_row() -> None:
+    """D12.4 (QR-005): "IHC staining" is IHC_STAINING alone, split from the IHC-bench row."""
+    body = load("query-routing")
+    staining = [line for line in body.splitlines() if line.startswith('| "IHC staining"')]
+    assert len(staining) == 1
+    assert "`IHC_STAINING`" in staining[0]
+    assert "IHC_QC" not in staining[0] and "IHC_SCORING" not in staining[0]
+    bench = next(line for line in body.splitlines() if '"on the IHC bench"' in line)
+    assert "IHC staining" not in bench
+    assert "IHC_QC" in bench and "IHC_SCORING" in bench
+
+
+def test_query_routing_limit_rules() -> None:
+    """D12.5: no N -> `limit` null; top-N -> `limit` N; singular -> `limit: 1`."""
+    body = load("query-routing")
+    section = body[body.index("### prioritized_list") : body.index("### no_orders")]
+    assert "leave `limit` null" in section
+    assert "set `limit` to N" in section
+    assert "`limit: 1`" in section

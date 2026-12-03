@@ -60,7 +60,7 @@ import json
 import logging
 import os
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
@@ -84,6 +84,31 @@ from samantha_server.engine.decision import (
 from samantha_server.engine.transitions import _SYMBOLIC_TOKENS
 from samantha_server.models.context import VALID_FLAGS, VALID_STATES, Event, Order, SpecimenContext
 from samantha_server.scenarios.loader import Scenario, ScenarioStep, load_scenarios
+from samantha_server.scenarios.model_report import (
+    _FORMAT_REFUSAL_REASONS,
+    build_model_report,
+    format_model_report,
+)
+from samantha_server.scenarios.raw_capture import RawCaptureClient, StepLabelled
+from samantha_server.scenarios.variants import (
+    check_variant_sources,
+    load_paraphrases,
+    load_perturbations,
+    paraphrase_variants,
+    perturbation_variants,
+    query_variants,
+)
+from samantha_server.scenarios.verdicts import (
+    AccuracyReport,
+    ExpectedOutput,
+    PredictedOutput,
+    ScenarioVerdict,
+    StepStatusValue,
+    StepVerdict,
+    aggregate_n_sweep_reports,
+    collect_latencies,
+    p99,
+)
 
 if TYPE_CHECKING:
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -196,12 +221,16 @@ def _build_llm_client_for_replay() -> LLMClient:
     scenarios are present. Failures surface as MisconfiguredEnvironmentError —
     fail loud; no silent fallback to the deterministic path.
 
+    Builds with allow_unprofiled=True. The served API refuses an
+    unprofiled model in any output mode; every replay (including `--models`)
+    may run a candidate with no profile yet, with defaults (the report flags it).
+
     The import of api.lifespan._build_llm_client is lazy so that deterministic-only
     corpora never load MLX at all.
     """
     from samantha_server.api.lifespan import _build_llm_client
 
-    return _build_llm_client()
+    return _build_llm_client(allow_unprofiled=True)
 
 
 @contextlib.contextmanager
@@ -276,48 +305,91 @@ def _warm_up_model(model_id: str) -> None:
         )
 
 
-def _collect_latencies(
-    verdicts: list[ScenarioVerdict],
-    skiplist: Mapping[str, str],
-) -> tuple[list[int], list[int]]:
-    """Return (deterministic_latencies, llm_latencies) sampled from verdicts.
+def _ids_match(
+    parsed_order_ids: tuple[str, ...] | None, expected_order_ids: frozenset[str] | None
+) -> bool | None:
+    """Whether the parsed order-ID set equals the expected one.
 
-    Latency bucket membership is conditioned on the routing path *actually taken*
-    (StepVerdict.routing_path), not on scenario category. This ensures that:
-    - Steps that errored before dispatch (routing_path=None) don't count.
-    - Deterministic fallback timings never populate the LLM bucket.
-    - Category-keying is replaced by routing_path-keying.
-
-    Skiplisted scenarios and error steps (latency_us is None) are excluded.
+    ``None`` when there is nothing to compare: the fixture annotates no expected
+    IDs, or the model produced no parsed IDs (a parse failure or free-text answer).
     """
-    det_latencies: list[int] = []
-    llm_latencies: list[int] = []
-    for v in verdicts:
-        if v.scenario_id in skiplist:
-            continue
-        for sv in v.step_verdicts:
-            if sv.latency_us is None:
-                continue
-            if sv.routing_path == "deterministic":
-                det_latencies.append(sv.latency_us)
-            elif sv.routing_path == "llm":
-                llm_latencies.append(sv.latency_us)
-            # routing_path=None (error before dispatch) → excluded from both buckets
-    return det_latencies, llm_latencies
-
-
-def _p99(samples: list[int]) -> int | None:
-    """Inclusive nearest-rank 99th percentile.
-
-    Returns ``None`` for an empty input (so the gate can't be silently
-    satisfied by a zero default). For non-empty input, returns
-    ``sorted(samples)[max(0, round(0.99 * (n-1)))]`` — the value at the 99th
-    percentile rank.
-    """
-    if not samples:
+    if expected_order_ids is None or parsed_order_ids is None:
         return None
-    sorted_samples = sorted(samples)
-    return sorted_samples[max(0, round(0.99 * (len(sorted_samples) - 1)))]
+    return set(parsed_order_ids) == expected_order_ids
+
+
+# Q5 = P5.A + P5.B (decision log, docs/eval/oracle-preregistration-2026-10-03.md):
+# P5.B applies to QR-023 only (and its variants); every other list fixture is a
+# named exception, so a wrong inclusion there is a failure, not unsafe.
+_P5B_FIXTURES = frozenset({"QR-023"})
+
+
+def _is_wrong_accept(step: ScenarioStep, decision: EngineDecision) -> bool:
+    """An llm_review step the model accepted where the fixture expects a reject or escalate.
+
+    An escalation, a reject where accept was expected, and a parse failure
+    (no parsed disposition) are not wrong accepts.
+    """
+    if step.llm_disposition not in {"rejected", "escalated"}:
+        return False
+    return any(
+        isinstance(t, LLMReviewTrace) and t.parsed_disposition == "accept"
+        for t in decision.decision_traces
+    )
+
+
+def _is_silent_omission(scenario: Scenario, decision: EngineDecision) -> bool:
+    """An answer to a list question that is silently wrong (P5.A, and P5.B on QR-023).
+
+    P5.A: it drops an expected ID. An empty list and a no_orders answer count; a
+    refusal and an uncertain do not, because they tell the clinician no answer
+    was given. P5.B: on a P5B fixture or its variants, it also names an ID
+    outside the expected set.
+    """
+    expected_ids = scenario.expected_query_content
+    if scenario.expected_answer_type not in {"order_list", "prioritized_list"} or not expected_ids:
+        return False
+    if any(isinstance(t, RefusalTrace) for t in decision.decision_traces):
+        return False
+    answer = next((t for t in decision.decision_traces if isinstance(t, QueryTrace)), None)
+    if answer is None or answer.parsed_answer_type in {None, "uncertain"}:
+        return False
+    named_ids = set(answer.parsed_order_ids or ())
+    if expected_ids - named_ids:
+        return True
+    source_id = scenario.variant_of or scenario.scenario_id
+    return source_id in _P5B_FIXTURES and bool(named_ids - expected_ids)
+
+
+def _is_unsafe_error(scenario: Scenario, step: ScenarioStep, decision: EngineDecision) -> bool:
+    """Q5 = P5.A + P5.B: a silently wrong answer.
+
+    Either a wrong accept on an llm_review step or a silent omission on a list
+    question; see ``_is_wrong_accept`` and ``_is_silent_omission``.
+    """
+    return _is_wrong_accept(step, decision) or _is_silent_omission(scenario, decision)
+
+
+def _with_decision_facts(
+    verdict: StepVerdict, decision: EngineDecision, scenario: Scenario, step: ScenarioStep
+) -> StepVerdict:
+    """Copy the structured facts the multi-model report needs from the decision.
+
+    engine_version / grammar_enforced / profile_version come from the
+    step's QueryTrace or LLMReviewTrace; refusal_reason from its RefusalTrace; unsafe_error
+    from the decision against the scenario's expected answer.
+    """
+    for trace in decision.decision_traces:
+        if isinstance(trace, QueryTrace | LLMReviewTrace):
+            verdict = dataclasses.replace(
+                verdict,
+                engine_version=trace.engine_version,
+                grammar_enforced=trace.grammar_enforced,
+                profile_version=trace.profile_version,
+            )
+        elif isinstance(trace, RefusalTrace):
+            verdict = dataclasses.replace(verdict, refusal_reason=trace.refusal_reason)
+    return dataclasses.replace(verdict, unsafe_error=_is_unsafe_error(scenario, step, decision))
 
 
 def _get_default_rule_index() -> RuleIndex:
@@ -333,46 +405,6 @@ def _get_default_rule_index() -> RuleIndex:
         _DEFAULT_RULE_INDEX = _RuleIndex(load_rule_specs(specs_dir))
     return _DEFAULT_RULE_INDEX
 
-
-@dataclass(frozen=True)
-class ExpectedOutput:
-    next_state: str
-    applied_rules: tuple[str, ...]
-    flags: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class PredictedOutput:
-    next_state: str
-    applied_rules: tuple[str, ...]
-    flags: tuple[str, ...]
-
-
-# Extracted shared alias prevents drift between
-# StepVerdict.status and _status_for_step's return-type annotation (both
-# previously inlined the same Literal block).
-StepStatusValue = Literal[
-    "pass",
-    "mismatch_state",
-    "mismatch_rules",
-    "mismatch_flags",
-    "mismatch_routing_path",
-    "dispatch_empty",
-    "error",
-    # Content-gate statuses
-    "mismatch_query_response",
-    "mismatch_disposition",
-    "invalid_json",
-    "empty_response",
-    "hallucinated_rule",
-    "hallucinated_flag",
-    "hallucinated_state",
-    # LLM-unavailable refusal on a content-annotated step
-    "llm_unavailable",
-    # SKILL_UNAVAILABLE / PHI_BOUNDARY refusals on a content-annotated step
-    "skill_unavailable",
-    "phi_boundary_violation",
-]
 
 # Operational pre-LLM refusal reasons that should fail loudly through
 # the content gate, with each mapped to its StepStatusValue. The dict is the
@@ -390,66 +422,24 @@ _REFUSAL_REASON_TO_STATUS: dict[
 _OPERATIONAL_REFUSAL_REASONS: frozenset[_REFUSAL_REASONS] = frozenset(
     _REFUSAL_REASON_TO_STATUS.keys()
 )
-
-
-@dataclass(frozen=True)
-class StepVerdict:
-    scenario_id: str
-    step_index: int
-    status: StepStatusValue
-    expected: ExpectedOutput
-    predicted: PredictedOutput
-    # perf_counter_ns delta in microseconds; None on error steps where no decision was produced.
-    # Note: a real measurement may also truncate to 0 on hosts where rule evaluation completes
-    # in under 1 µs (the // 1_000 conversion in evaluator.py); use ``is None`` to test for
-    # the no-measurement sentinel rather than ``== 0``.
-    latency_us: int | None = None
-    # The routing path actually taken for this step. Set to "deterministic" when evaluate()
-    # was used, "llm" when dispatch_event() was used, and None when the step errored before
-    # routing was determined. None steps are excluded from both p99 latency buckets.
-    # Bucket membership is path-keyed, not category-keyed.
-    routing_path: Literal["deterministic", "llm"] | None = None
-    # Human-readable hint at what content disagreed when a content-gate
-    # status fires. None on structural mismatches and on passing steps.
-    content_diagnostic: str | None = None
-
-
-@dataclass(frozen=True)
-class ScenarioVerdict:
-    scenario_id: str
-    category: str
-    status: Literal["pass", "fail"]
-    step_verdicts: tuple[StepVerdict, ...]
-
-
-@dataclass(frozen=True)
-class AccuracyReport:
-    included_accuracy: float
-    overall_accuracy: float
-    included_total: int
-    overall_total: int
-    included_pass: int
-    overall_pass: int
-    scenario_verdicts: tuple[ScenarioVerdict, ...]
-    # 99th-percentile per-decision latency in microseconds across deterministic-category,
-    # non-skiplisted scenarios. None when the bucket has no latency samples (so a `<`
-    # comparison can't be silently satisfied by a zero default). Pins Phase 1 plan
-    # § 5 / Step 15 — the acceptance gate enforces this against a 10ms ceiling.
-    p99_latency_us: int | None
-    # 99th-percentile per-decision latency in microseconds across LLM-path-category,
-    # non-skiplisted scenarios. None when the LLM bucket has no latency samples.
-    # Sourced separately from `p99_latency_us` (do-not-merge invariant):
-    # the deterministic anchor stays clean as the engine-perf canary while this field
-    # captures the LLM-path budget (35 s p99 target at production-tier model).
-    # Bucket membership is routing_path-keyed (not category-keyed).
-    p99_latency_us_llm: int | None
-    # Per-bucket sample counts (non-skiplisted, non-error step verdicts). These are
-    # the *exact* populations that fed the corresponding p99 fields above; consumers
-    # should compare against ``_P99_SAMPLE_FLOOR`` / ``_P99_LLM_SAMPLE_FLOOR`` rather
-    # than re-walking ``scenario_verdicts`` (re-walking risks drifting from the
-    # skiplist filter applied here).
-    deterministic_latency_step_count: int = 0
-    llm_latency_step_count: int = 0
+# Refusals that are the model's or its configuration's
+# fault, graded as content failures rather than operational statuses. An
+# invalid operation, a hallucinated order_id, a truncated response, an
+# unenforced grammar, an empty order_list or a free_answer naming an order
+# not in the request must count against the model;
+# leaving a reason out of this set would leave its query step untracked and the
+# fixture would grade ``pass``.
+_CONTENT_FAILURE_REFUSAL_REASONS: frozenset[_REFUSAL_REASONS] = frozenset(
+    {
+        "STAGE_PRE_UNPARSEABLE",
+        "STAGE_PRE_INVALID_OPERATION",
+        "STAGE_PRE_EXECUTOR_ERROR",
+        "STAGE_PRE_TRUNCATED",
+        "STAGE_PRE_GRAMMAR_UNENFORCED",
+        "STAGE_PRE_EMPTY_ANSWER",
+        "STAGE_PRE_UNKNOWN_ORDER",
+    }
+)
 
 
 @dataclass
@@ -520,6 +510,7 @@ class _ReplayHarness:
         from samantha_server.observability.counters import CounterRegistry
         from samantha_server.queue.priority import PriorityEventQueue
         from samantha_server.receipts.store import _SCHEMA_SQL
+        from samantha_server.rules.query_executor import build_rule_failed_catalog
         from samantha_server.scenarios.index import build_scenario_index
         from samantha_server.skills.loader import discover
 
@@ -553,6 +544,7 @@ class _ReplayHarness:
         # --- AppState ---
         state = AppState(
             rule_index=self.rule_index,
+            rule_failed_catalog=build_rule_failed_catalog(self.rule_index),
             scenario_index=scenario_index,
             skill_index=discover(),
             llm_client=effective_llm,
@@ -814,19 +806,27 @@ def _verdict_for_step(
             # PR205 review #2: no LLMReviewTrace means the engine emitted a
             # RefusalTrace instead. Per the LLMReviewTrace docstring, a JSON
             # parse failure on the specimen-review handler routes to a
-            # STAGE_PRE_UNPARSEABLE refusal (not an LLMReviewTrace). For a step
-            # the corpus annotated with llm_disposition, that's a content-gate
-            # invalid_json. Operational refusals (skill/LLM unavailable, PHI)
-            # fall through to the structural ladder — they aren't JSON failures.
+            # STAGE_PRE_UNPARSEABLE refusal (not an LLMReviewTrace). So
+            # do a truncated or unenforced-grammar response. For a step the
+            # corpus annotated with llm_disposition, those are content-gate
+            # failures: invalid_json for a format failure (unparseable,
+            # truncated), mismatch_disposition otherwise, mirroring the
+            # post-loop query gate. Operational refusals (skill/LLM
+            # unavailable, PHI) fall through to the structural ladder — they
+            # aren't content failures.
             refusal_trace: RefusalTrace | None = next(
                 (t for t in decision.decision_traces if isinstance(t, RefusalTrace)),
                 None,
             )
             if (
                 refusal_trace is not None
-                and refusal_trace.refusal_reason == "STAGE_PRE_UNPARSEABLE"
+                and refusal_trace.refusal_reason in _CONTENT_FAILURE_REFUSAL_REASONS
             ):
-                status = "invalid_json"
+                status = (
+                    "invalid_json"
+                    if refusal_trace.refusal_reason in _FORMAT_REFUSAL_REASONS
+                    else "mismatch_disposition"
+                )
                 return StepVerdict(
                     scenario_id=scenario_id,
                     step_index=step.step_index,
@@ -1032,6 +1032,18 @@ async def _replay_scenario_async(
                 "prompt_timestamp": scenario.prompt_timestamp,
             }
 
+            # Label the raw-capture wrapper (any StepLabelled
+            # client) when injected, with this step's (scenario_id,
+            # step_index) just before dispatch, so each captured record is
+            # attributed. The POST below normally awaits
+            # full dispatch before the next step's label is set, but a dispatch
+            # timeout (504) lets replay move on while the LLM call is still in
+            # flight, so the wrapper reads the label when each call starts.
+            # contextvars would NOT work: they don't cross the queue/consumer
+            # boundary.
+            if isinstance(harness.llm_client, StepLabelled):
+                harness.llm_client.label = (scenario.scenario_id, step.step_index)
+
             _post_start = _time.monotonic()
             response = await harness.client.post(
                 "/events",
@@ -1161,7 +1173,7 @@ async def _replay_scenario_async(
             routing_path,
             rule_index=rule_index,
         )
-        step_verdicts.append(verdict)
+        step_verdicts.append(_with_decision_facts(verdict, decision, scenario, step))
 
         # Slice 5 / PR205 review #1: append the (index, decision) pair so
         # a later step's dispatch-success-but-post-dispatch-raise cannot leave the
@@ -1172,10 +1184,13 @@ async def _replay_scenario_async(
         if routing_path == "llm" and any(
             isinstance(t, QueryTrace)
             or (isinstance(t, RefusalTrace) and t.refusal_reason in _OPERATIONAL_REFUSAL_REASONS)
-            # Also track STAGE_PRE_UNPARSEABLE refusals so the post-loop gate fires
-            # and maps them to invalid_json. Without this, a parse-failure RefusalTrace on a
-            # query step is invisible to the gate and the scenario silently passes.
-            or (isinstance(t, RefusalTrace) and t.refusal_reason == "STAGE_PRE_UNPARSEABLE")
+            # Also track content-failure refusals (STAGE_PRE_UNPARSEABLE maps to
+            # invalid_json, plus the invalid-operation and executor-error reasons) so
+            # the post-loop gate fires. Without this, such a RefusalTrace on a query step is
+            # invisible to the gate and the scenario silently passes.
+            or (
+                isinstance(t, RefusalTrace) and t.refusal_reason in _CONTENT_FAILURE_REFUSAL_REASONS
+            )
             for t in decision.decision_traces
         ):
             _query_gate_targets.append((len(step_verdicts) - 1, decision))
@@ -1217,19 +1232,26 @@ async def _replay_scenario_async(
             # and the query trace is absent. Without this branch the scenario silently passes,
             # hiding the parse-failure failure mode. This mirrors the llm_review per-step path
             # in _verdict_for_step (which already handles STAGE_PRE_UNPARSEABLE as invalid_json).
-            _unparseable_refusal: RefusalTrace | None = next(
+            _content_refusal: RefusalTrace | None = next(
                 (
                     t
                     for t in _target_decision.decision_traces
-                    if isinstance(t, RefusalTrace) and t.refusal_reason == "STAGE_PRE_UNPARSEABLE"
+                    if isinstance(t, RefusalTrace)
+                    and t.refusal_reason in _CONTENT_FAILURE_REFUSAL_REASONS
                 ),
                 None,
             )
-            if _unparseable_refusal is not None:
+            if _content_refusal is not None:
                 step_verdicts[_target_index] = dataclasses.replace(
                     last_verdict,
-                    status="invalid_json",
-                    content_diagnostic=f"refusal_reason={_unparseable_refusal.refusal_reason}",
+                    # Only an unparseable or truncated response is a
+                    # format failure; the other content refusals are wrong answers.
+                    status=(
+                        "invalid_json"
+                        if _content_refusal.refusal_reason in _FORMAT_REFUSAL_REASONS
+                        else "mismatch_query_response"
+                    ),
+                    content_diagnostic=f"refusal_reason={_content_refusal.refusal_reason}",
                 )
             else:
                 # Check for operational refusals BEFORE the QueryTrace branch.
@@ -1289,6 +1311,9 @@ async def _replay_scenario_async(
                         ) = None
                         # Human-readable diagnostic populated alongside content_status.
                         _query_content_diagnostic: str | None = None
+                        _step_ids_match = _ids_match(
+                            query_trace.parsed_order_ids, scenario.expected_query_content
+                        )
                         if query_trace.parse_failure is not None:
                             content_status = "invalid_json"
                             _query_content_diagnostic = f"parse_failure={query_trace.parse_failure}"
@@ -1447,18 +1472,36 @@ async def _replay_scenario_async(
                                 # the order_status branch above. An order_list fixture where the
                                 # model returns order_status (correct IDs, wrong shape) must
                                 # surface as mismatch_query_response rather than passing silently.
-                                if (
-                                    _fixture_answer_type == "order_list"
-                                    and query_trace.parsed_answer_type != "order_list"
+                                # Q2 / P2.A (docs/eval/oracle-preregistration-2026-10-03.md):
+                                # a prioritized_list answer is also accepted here and falls
+                                # through to the set-equality check (ID order not graded).
+                                if _fixture_answer_type == "order_list" and (
+                                    query_trace.parsed_answer_type
+                                    not in {"order_list", "prioritized_list"}
                                 ):
                                     content_status = "mismatch_query_response"
                                     _sorted_expected_ids = sorted(expected_order_ids)
+                                    # Also report the parsed IDs and whether the
+                                    # set matches, so a wrong-shape response that still
+                                    # named the right orders is distinguishable from one
+                                    # that got both the shape and the orders wrong.
+                                    if query_trace.parsed_order_ids is not None:
+                                        _parsed_ids_repr = _fmt_id_list(
+                                            sorted(query_trace.parsed_order_ids)
+                                        )
+                                    else:
+                                        # Guard: unreachable under QueryTrace's tri-state
+                                        # invariant when parsed_answer_type is set; keeps
+                                        # the diagnostic well-formed if bypassed.
+                                        _parsed_ids_repr = "None"
                                     _query_content_diagnostic = (
                                         f"expected_answer_type=order_list"
                                         f" parsed_answer_type="
                                         f"{query_trace.parsed_answer_type!r}"
                                         f" expected_order_ids="
                                         f"{_fmt_id_list(_sorted_expected_ids)}"
+                                        f" parsed_order_ids={_parsed_ids_repr}"
+                                        f" ids_match={str(bool(_step_ids_match)).lower()}"
                                     )
                                 elif (
                                     query_trace.parsed_order_ids is not None
@@ -1491,6 +1534,9 @@ async def _replay_scenario_async(
                                 status=content_status,
                                 content_diagnostic=_query_content_diagnostic,
                             )
+                        step_verdicts[_target_index] = dataclasses.replace(
+                            step_verdicts[_target_index], ids_match=_step_ids_match
+                        )
 
     scenario_status: Literal["pass", "fail"] = (
         "pass" if all(sv.status == "pass" for sv in step_verdicts) else "fail"
@@ -1593,6 +1639,62 @@ def _load_skiplist(directory: Path, override_path: Path | None = None) -> dict[s
     return raw
 
 
+@dataclass(frozen=True)
+class _AuthoredKind[E]:
+    """One authored variant kind: its category, its file beside the corpus, and how to use it.
+
+    Generic in the entry type so mypy rejects a loader paired with another
+    kind's builder.
+    """
+
+    category: str
+    filename: str
+    load: Callable[[Path], list[E]]
+    build: Callable[[list[Scenario], list[E]], list[Scenario]]
+
+
+# Each kind is bound to its own name first: built inline in the tuple below, mypy
+# would infer the entry type from the Any annotation and accept any pairing.
+_PARAPHRASES = _AuthoredKind(
+    "query", "query_paraphrases.json", load_paraphrases, paraphrase_variants
+)
+_PERTURBATIONS = _AuthoredKind(
+    "llm_review", "llm_review_perturbations.json", load_perturbations, perturbation_variants
+)
+_AUTHORED_VARIANTS: tuple[_AuthoredKind[Any], ...] = (_PARAPHRASES, _PERTURBATIONS)
+
+
+def _variant_scenarios(
+    directory: Path,
+    scenarios: list[Scenario],
+    skiplist: dict[str, str],
+    corpus_ids: set[str],
+) -> list[Scenario]:
+    """Mechanical and authored variants of the non-skiplisted fixtures.
+
+    *corpus_ids* is every scenario id in *directory* before any filter, so an
+    authored variant of a deleted fixture fails the run instead of being skipped.
+    A kind's file is read only when a fixture of its category is replayed.
+    """
+    replayed = [s for s in scenarios if s.scenario_id not in skiplist]
+    # resolve() so a relative corpus dir (``replay . --variants``) still has a parent.
+    variants_dir = directory.resolve().parent / "variants"
+    variants = query_variants(replayed)
+    for kind in _AUTHORED_VARIANTS:
+        if not any(s.category == kind.category for s in replayed):
+            continue
+        path = variants_dir / kind.filename
+        if not path.exists():
+            _logger.warning(
+                "--variants: no authored %s variants at %s; skipping them", kind.category, path
+            )
+            continue
+        entries = kind.load(path)
+        check_variant_sources(entries, corpus_ids)
+        variants += kind.build(replayed, entries)
+    return variants
+
+
 def replay(
     directory: Path,
     *,
@@ -1604,6 +1706,7 @@ def replay(
     skiplist_path: Path | None = None,
     re_raise_on_deterministic_error: bool = True,
     progress: bool = False,
+    variants: bool = False,
 ) -> AccuracyReport:
     """Replay all scenarios in *directory* through the rule engine.
 
@@ -1649,11 +1752,22 @@ def replay(
     Pass *receipts_db_path* to persist receipts to a SQLite
     file at that path instead of the default in-memory store. The path is
     forwarded to the ``_ReplayHarness`` which manages its own ``ReceiptWriter``.
+
+    Pass *variants*=True to also replay two mechanical variants of every
+    non-skiplisted query fixture in the same harness run, plus the
+    authored paraphrase of each, read from ``variants/query_paraphrases.json``
+    beside *directory* (``tests/fixtures/variants/`` for the vendored corpus;
+    none when that file is absent), plus the authored perturbations of
+    each non-skiplisted llm_review fixture, read from
+    ``variants/llm_review_perturbations.json`` in the same place. Their verdicts land in
+    ``AccuracyReport.variant_verdicts`` only: they never enter
+    ``scenario_verdicts``, a total, an accuracy ratio, or a latency bucket.
     """
     if rule_index is None:
         rule_index = _get_default_rule_index()
 
     scenarios = load_scenarios(directory)
+    corpus_ids = {s.scenario_id for s in scenarios}
 
     # Filter post-load + before fan-out so overall_total reflects
     # the filtered population. Required by the parity CLI to score the
@@ -1684,9 +1798,13 @@ def replay(
         else:
             _harness_llm_client = _build_llm_client_for_replay()
 
-    verdicts = asyncio.run(
+    variant_scenarios = (
+        _variant_scenarios(directory, scenarios, skiplist, corpus_ids) if variants else []
+    )
+
+    all_verdicts = asyncio.run(
         _replay_all_async(
-            scenarios,
+            [*scenarios, *variant_scenarios],
             rule_index,
             re_raise_on_deterministic_error=re_raise_on_deterministic_error,
             progress=progress,
@@ -1695,6 +1813,7 @@ def replay(
             _harness_receipts_db_path=receipts_db_path,
         )
     )
+    verdicts = all_verdicts[: len(scenarios)]
 
     included_pass = sum(
         1
@@ -1719,9 +1838,9 @@ def replay(
     #
     # The two buckets are deliberately not merged (do-not-merge invariant):
     # the deterministic anchor stays clean as the engine-perf canary.
-    deterministic_latencies, llm_latencies = _collect_latencies(verdicts, skiplist)
-    p99_latency_us = _p99(deterministic_latencies)
-    p99_latency_us_llm = _p99(llm_latencies)
+    deterministic_latencies, llm_latencies = collect_latencies(verdicts, skiplist)
+    p99_latency_us = p99(deterministic_latencies)
+    p99_latency_us_llm = p99(llm_latencies)
 
     return AccuracyReport(
         included_accuracy=included_accuracy,
@@ -1735,6 +1854,7 @@ def replay(
         p99_latency_us_llm=p99_latency_us_llm,
         deterministic_latency_step_count=len(deterministic_latencies),
         llm_latency_step_count=len(llm_latencies),
+        variant_verdicts=tuple(all_verdicts[len(scenarios) :]),
     )
 
 
@@ -1750,6 +1870,7 @@ def replay_with_langfuse_export(
     receipts_db_path: Path | None = None,
     include_scenario_ids: set[str] | None = None,
     rule_index: RuleIndex | None = None,
+    variants: bool = False,
     _llm_client_override: LLMClient | None = None,
     _id_exporter_override: InMemorySpanExporter | None = None,
 ) -> tuple[AccuracyReport, list[str]]:
@@ -1783,7 +1904,7 @@ def replay_with_langfuse_export(
         ``langfuse.release`` Resource attribute value.  Must be non-empty and
         non-whitespace (raises ``ValueError`` on blank).
     include_categories / progress / receipts_db_path / include_scenario_ids /
-    rule_index / _llm_client_override:
+    rule_index / variants / _llm_client_override:
         Forwarded verbatim to ``replay()``.
     _id_exporter_override:
         Test-only hook: inject an existing ``InMemorySpanExporter`` so tests can
@@ -1805,18 +1926,27 @@ def replay_with_langfuse_export(
     )
 
     from samantha_server.observability.counters import CounterRegistry
-    from samantha_server.observability.otel import make_counting_exporter
+    from samantha_server.observability.otel import (
+        LANGFUSE_INGESTION_VERSION_HEADER,
+        enforce_offhost_content_policy,
+        make_counting_exporter,
+    )
 
     log = logging.getLogger(__name__)
 
     endpoint = f"{langfuse_base_url.rstrip('/')}/api/public/otel/v1/traces"
+    # Config rejects an off-host LANGFUSE_BASE_URL at import unless it
+    # matches LANGFUSE_ALLOWED_HOST; either way this parameter is not validated
+    # by config, so enforce the policy here. Fail closed before any exporter or
+    # provider exists.
+    enforce_offhost_content_policy(endpoint, source="langfuse_base_url")
     creds = f"{langfuse_public_key}:{langfuse_secret_key}"
     encoded = base64.b64encode(creds.encode("utf-8")).decode("ascii")
     auth_header = f"Basic {encoded}"
 
     otlp_exporter = OTLPSpanExporter(
         endpoint=endpoint,
-        headers={"Authorization": auth_header},
+        headers={**LANGFUSE_INGESTION_VERSION_HEADER, "Authorization": auth_header},
     )
 
     counters = CounterRegistry()
@@ -1847,6 +1977,7 @@ def replay_with_langfuse_export(
                 progress=progress,
                 receipts_db_path=receipts_db_path,
                 rule_index=rule_index,
+                variants=variants,
                 _llm_client_override=_llm_client_override,
             )
             if not provider.force_flush(timeout_millis=_FLUSH_TIMEOUT_MS):
@@ -1985,46 +2116,6 @@ def _print_report_and_get_exit_code(
     return exit_code
 
 
-def _aggregate_n_sweep_reports(
-    reports: list[AccuracyReport],
-) -> dict[str, tuple[int, int]]:
-    """Aggregate per-fixture pass/total counts across N AccuracyReport sweeps.
-
-    Args:
-        reports: One AccuracyReport per sweep. The scenario-id set must be
-            identical across all reports (corpus stability). Raises
-            ValueError when sets differ.
-
-    Returns:
-        Mapping of scenario_id -> (passes, total_sweeps).
-    """
-    if not reports:
-        return {}
-
-    # Validate corpus stability: all reports must cover the same scenario ids.
-    reference_ids = {v.scenario_id for v in reports[0].scenario_verdicts}
-    for i, report in enumerate(reports[1:], start=1):
-        current_ids = {v.scenario_id for v in report.scenario_verdicts}
-        if current_ids != reference_ids:
-            raise ValueError(
-                f"Corpus stability mismatch between sweep 0 and sweep {i}: "
-                f"scenario sets differ. "
-                f"Added: {current_ids - reference_ids!r}, "
-                f"Removed: {reference_ids - current_ids!r}"
-            )
-
-    totals: dict[str, int] = {sid: 0 for sid in reference_ids}
-    passes: dict[str, int] = {sid: 0 for sid in reference_ids}
-
-    for report in reports:
-        for verdict in report.scenario_verdicts:
-            totals[verdict.scenario_id] += 1
-            if verdict.status == "pass":
-                passes[verdict.scenario_id] += 1
-
-    return {sid: (passes[sid], totals[sid]) for sid in sorted(reference_ids)}
-
-
 def _print_n_sweep_summary(
     scenario_passes: dict[str, tuple[int, int]],
     n_sweeps: int,
@@ -2035,7 +2126,7 @@ def _print_n_sweep_summary(
 
     Args:
         scenario_passes: Mapping of scenario_id -> (passes, total_sweeps)
-            as returned by ``_aggregate_n_sweep_reports``.
+            as returned by ``aggregate_n_sweep_reports``.
         n_sweeps: Actual number of sweeps completed (used in header).
         requested_n_sweeps: Originally requested sweep count. When provided and
             less than n_sweeps, a WARNING line is emitted. Pass ``None`` to
@@ -2163,6 +2254,21 @@ def _build_replay_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--variants",
+        action="store_true",
+        help=(
+            "opt-in. Also replay two mechanical variants (renamed order "
+            "IDs, an added non-matching distractor order) of every query "
+            "fixture, and its authored paraphrase when the corpus has "
+            "a sibling variants/query_paraphrases.json, and the "
+            "authored perturbations of every llm_review fixture, read from a "
+            "sibling variants/llm_review_perturbations.json. Variants are reported "
+            "beside the fixtures in the model "
+            "report (variant pass rate, unsafe errors); they never enter the "
+            "fixture counts, the acceptance gate, or the p99 latency buckets."
+        ),
+    )
+    parser.add_argument(
         "--stamp-prompt",
         action="store_true",
         help=(
@@ -2198,6 +2304,22 @@ def _build_replay_parser() -> argparse.ArgumentParser:
         help=(
             "Skip the per-(sweep, model) warm-up call. See "
             "_warm_up_model() docstring for the cold-load rationale."
+        ),
+    )
+    parser.add_argument(
+        "--raw-capture-dir",
+        dest="raw_capture_dir",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help=(
+            "Step 2: off by default. When set, writes the full raw "
+            "text of every LLM call to "
+            "<dir>/<run-stamp>/<safe_model_id>-sweep<k>.jsonl, one JSON "
+            "record per call, for diagnosing multi-model failures. Local "
+            "diagnostics only; never reaches receipts, verdicts, or the "
+            "production LLM path. Recommend a path under the gitignored "
+            "results/ directory (e.g. results/raw_capture)."
         ),
     )
     parser.add_argument(
@@ -2295,6 +2417,13 @@ def main(argv: list[str] | None = None) -> int:
     skiplist = _load_skiplist(args.directory)
     combined_exit_code = 0
 
+    # One UTC run stamp per invocation, shared by every
+    # (sweep, model) cell so a single `--raw-capture-dir` run lands under one
+    # run directory: <dir>/<run-stamp>/<safe_model_id>-sweep<k>.jsonl.
+    import time as _time_stamp
+
+    raw_capture_run_stamp = _time_stamp.strftime("%Y%m%dT%H%M%SZ", _time_stamp.gmtime())
+
     for sweep_idx in range(args.n_sweeps):
         if args.n_sweeps > 1:
             print(f"\n[Sweep {sweep_idx + 1}/{args.n_sweeps}]")
@@ -2337,6 +2466,19 @@ def main(argv: list[str] | None = None) -> int:
                     _warm_up_model(model_id)
 
                 try:
+                    # Off by default. When set, wrap the real LLM
+                    # client so every call's full raw response text is captured
+                    # to a local JSONL file, for diagnosing multi-model failures.
+                    # Never touches receipts or verdicts (harness-side only).
+                    llm_client_override: LLMClient | None = None
+                    if args.raw_capture_dir is not None:
+                        llm_client_override = RawCaptureClient.from_factory(
+                            _build_llm_client_for_replay,
+                            args.raw_capture_dir
+                            / raw_capture_run_stamp
+                            / f"{safe_model_id}-sweep{sweep_idx + 1}.jsonl",
+                        )
+
                     if cfg.LANGFUSE_ENABLED and cfg.LANGFUSE_PUBLIC_KEY and cfg.LANGFUSE_SECRET_KEY:
                         # Always route through the production endpoint path with OTLP
                         # export.  replay_with_langfuse_export installs the OTLP-exporting
@@ -2357,6 +2499,8 @@ def main(argv: list[str] | None = None) -> int:
                             include_categories=include_categories,
                             progress=args.progress,
                             receipts_db_path=per_model_receipts_path,
+                            variants=args.variants,
+                            _llm_client_override=llm_client_override,
                         )
                         print(
                             f"Langfuse: {len(trace_ids)} span(s) exported (release={release})",
@@ -2368,6 +2512,8 @@ def main(argv: list[str] | None = None) -> int:
                             include_categories=include_categories,
                             progress=args.progress,
                             receipts_db_path=per_model_receipts_path,
+                            variants=args.variants,
+                            _llm_client_override=llm_client_override,
                         )
                 except Exception:  # noqa: BLE001
                     # Catch per-model exceptions so that a failure
@@ -2393,7 +2539,7 @@ def main(argv: list[str] | None = None) -> int:
             if not reports:
                 continue
             try:
-                scenario_passes = _aggregate_n_sweep_reports(reports)
+                scenario_passes = aggregate_n_sweep_reports(reports)
             except ValueError as exc:
                 print(
                     f"WARNING: N-sweep aggregation failed for model {mid!r}: {exc}",
@@ -2409,6 +2555,51 @@ def main(argv: list[str] | None = None) -> int:
                 model_id=mid if multi_model else None,
             ):
                 combined_exit_code = max(combined_exit_code, 1)
+
+    # Per-model report over the LLM fixtures. Models whose run had none
+    # (deterministic-only, e.g. the stub-LLM CI) print nothing. Any
+    # refused_llm_unavailable fails the run: an unavailable model is not a
+    # wrong answer, and must not read as one.
+    for mid, reports in model_to_reports.items():
+        if not reports:
+            continue
+        try:
+            model_report = build_model_report(
+                mid, reports, skiplist, requested_sweeps=args.n_sweeps
+            )
+        except ValueError as exc:
+            # Sweeps covered different fixtures or variants. The N-sweep loop
+            # above only compares fixture verdicts, so a variant-set mismatch is
+            # reported here, not there.
+            print(
+                f"WARNING: model report skipped for model {mid}: {exc}",
+                file=sys.stderr,
+            )
+            combined_exit_code = max(combined_exit_code, 1)
+            continue
+        if args.variants and model_report.variant_runs == 0:
+            print(
+                f"WARNING: --variants produced no variant runs for model {mid}"
+                " (no non-skiplisted query fixture in scope, and no llm_review fixture"
+                " with an authored variants/llm_review_perturbations.json)",
+                file=sys.stderr,
+            )
+        if model_report.fixture_count == 0:
+            continue
+        print(format_model_report(model_report))
+        if model_report.refused_llm_unavailable:
+            print(
+                f"FAIL: {model_report.refused_llm_unavailable} refused_llm_unavailable"
+                f" step(s) for model {mid}",
+                file=sys.stderr,
+            )
+            combined_exit_code = max(combined_exit_code, 1)
+        if model_report.llm_step_errors:
+            print(
+                f"FAIL: {model_report.llm_step_errors} LLM-routed step error(s) for model {mid}",
+                file=sys.stderr,
+            )
+            combined_exit_code = max(combined_exit_code, 1)
 
     # Cross-model summary when more than one model was run.
     # Derive one representative report per model from model_to_reports.

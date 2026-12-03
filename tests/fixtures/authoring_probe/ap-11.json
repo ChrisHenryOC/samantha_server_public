@@ -1,0 +1,19 @@
+{
+  "fixture_id": "AP-11",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-AP11, Synthetic",
+    "age": 51,
+    "sex": "F",
+    "specimen_type": "lumpectomy",
+    "anatomic_site": "left breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 24.0,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "clinical_history": "No neoadjuvant therapy given."
+  }
+}

@@ -134,6 +134,7 @@ def make_dispatch_deps(
         "llm_client": llm,
         "skills_index": skills,
         "rule_index": RuleIndex([]),
+        "rule_failed_catalog": {},
     }
     return deps, written
 
@@ -214,13 +215,23 @@ def _live_otel_session_provider() -> object:
     from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
     from samantha_server.observability.counters import CounterRegistry
-    from samantha_server.observability.otel import make_counting_exporter
+    from samantha_server.observability.otel import (
+        LANGFUSE_INGESTION_VERSION_HEADER,
+        enforce_offhost_content_policy,
+        make_counting_exporter,
+    )
 
     endpoint = f"{base.rstrip('/')}/api/public/otel/v1/traces"
+    # LANGFUSE_ALLOWED_HOST lets this reach an off-host Langfuse, so
+    # apply the off-host content policy here as replay does, before any exporter exists.
+    enforce_offhost_content_policy(endpoint, source="LANGFUSE_BASE_URL")
     creds = f"{pk}:{sk}"
     auth_header = "Basic " + base64.b64encode(creds.encode("utf-8")).decode("ascii")
 
-    raw_exporter = OTLPSpanExporter(endpoint=endpoint, headers={"Authorization": auth_header})
+    raw_exporter = OTLPSpanExporter(
+        endpoint=endpoint,
+        headers={**LANGFUSE_INGESTION_VERSION_HEADER, "Authorization": auth_header},
+    )
     # M-6 fix: wrap in make_counting_exporter so a `requests.PreparedRequest`
     # exception (which embeds outbound headers in its repr) cannot surface
     # the Authorization header through `exc_info=True` log calls. Mirrors

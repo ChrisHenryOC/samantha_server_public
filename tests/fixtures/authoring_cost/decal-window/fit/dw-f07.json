@@ -1,0 +1,20 @@
+{
+  "fixture_id": "DW-F07",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWF07, Synthetic",
+    "age": 84,
+    "sex": "F",
+    "specimen_type": "mastectomy",
+    "anatomic_site": "right breast",
+    "fixative": "10% neutral buffered formalin",
+    "fixation_time_hours": 5,
+    "ordered_tests": [
+      "PR",
+      "Ki-67"
+    ],
+    "priority": "stat",
+    "billing_info_present": false,
+    "decalcified": true
+  }
+}

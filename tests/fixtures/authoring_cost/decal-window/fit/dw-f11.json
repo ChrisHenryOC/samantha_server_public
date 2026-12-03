@@ -1,0 +1,20 @@
+{
+  "fixture_id": "DW-F11",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWF11, Synthetic",
+    "age": 51,
+    "sex": "F",
+    "specimen_type": "biopsy",
+    "anatomic_site": "left axillary lymph node",
+    "fixative": "alcohol",
+    "fixation_time_hours": null,
+    "ordered_tests": [
+      "PR",
+      "Ki-67"
+    ],
+    "priority": "stat",
+    "billing_info_present": false,
+    "decalcified": true
+  }
+}

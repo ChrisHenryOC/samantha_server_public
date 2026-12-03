@@ -1,0 +1,20 @@
+{
+  "fixture_id": "DW-S03",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWS03, Synthetic",
+    "age": 77,
+    "sex": "M",
+    "specimen_type": "resection",
+    "anatomic_site": "right breast, 2 o'clock",
+    "fixative": "10% neutral buffered formalin",
+    "fixation_time_hours": 48.5,
+    "ordered_tests": [
+      "H&E",
+      "HER2"
+    ],
+    "priority": "rush",
+    "billing_info_present": false,
+    "decalcified": true
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "fixture_id": "DW-S08",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWS08, Synthetic",
+    "age": 74,
+    "sex": "M",
+    "specimen_type": "biopsy",
+    "anatomic_site": "right breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 5.99,
+    "ordered_tests": [
+      "ER",
+      "PR",
+      "HER2"
+    ],
+    "priority": "routine",
+    "billing_info_present": false,
+    "decalcified": true
+  }
+}

@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel
 
-from samantha_server.models import SpecimenContext
+from samantha_server.models import FieldSource
 from samantha_server.primitives.trace import PrimitiveTrace
 
 
@@ -15,7 +15,7 @@ class ThresholdGTE(BaseModel, frozen=True):
     field: str
     value: int | float
 
-    def evaluate(self, ctx: SpecimenContext) -> bool:
+    def evaluate(self, ctx: FieldSource) -> bool:
         actual = ctx.field(self.field)
         if actual is None:
             return False
@@ -24,7 +24,7 @@ class ThresholdGTE(BaseModel, frozen=True):
         except TypeError:
             return False
 
-    def trace(self, ctx: SpecimenContext) -> PrimitiveTrace:
+    def trace(self, ctx: FieldSource) -> PrimitiveTrace:
         actual = ctx.field(self.field)
         return PrimitiveTrace(
             primitive="ThresholdGTE",

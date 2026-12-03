@@ -1,0 +1,20 @@
+{
+  "fixture_id": "DW-F03",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWF03, Synthetic",
+    "age": 27,
+    "sex": "F",
+    "specimen_type": "lumpectomy",
+    "anatomic_site": "left breast",
+    "fixative": "alcohol",
+    "fixation_time_hours": 48,
+    "ordered_tests": [
+      "H&E",
+      "HER2"
+    ],
+    "priority": "routine",
+    "billing_info_present": false,
+    "decalcified": true
+  }
+}

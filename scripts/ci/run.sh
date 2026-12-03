@@ -27,16 +27,18 @@ step "uv sync --all-extras"
 uv sync --all-extras
 
 step "ruff format --check"
-uv run ruff format --check samantha_server/ tests/ || fail "ruff format: run 'uv run ruff format samantha_server/ tests/'"
+uv run ruff format --check samantha_server/ tests/ scripts/ .claude/scripts/ || fail "ruff format: run 'uv run ruff format samantha_server/ tests/ scripts/ .claude/scripts/'"
 
 step "ruff check"
-uv run ruff check samantha_server/ tests/ || fail "ruff check: run 'uv run ruff check samantha_server/ tests/ --fix'"
+uv run ruff check samantha_server/ tests/ scripts/ .claude/scripts/ || fail "ruff check: run 'uv run ruff check samantha_server/ tests/ scripts/ .claude/scripts/ --fix'"
 
 step "mypy --strict"
-uv run mypy samantha_server/
+# No path argument: an explicit path overrides [tool.mypy] files, which lists
+# both samantha_server/ and .claude/scripts/.
+uv run mypy
 
-step "pytest with coverage (fail_under=100 on primitives/**)"
-uv run pytest --cov=samantha_server --cov-report=term-missing
+step "pytest with coverage (fail_under=100 on primitives/** and .claude/scripts/**)"
+uv run pytest --cov=samantha_server --cov=.claude/scripts --cov-report=term-missing
 
 step "markdownlint-cli2"
 markdownlint-cli2 "**/*.md"

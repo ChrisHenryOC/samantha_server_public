@@ -81,6 +81,7 @@ def _make_minimal_deps() -> dict[str, Any]:
         "llm_client": _make_mock_llm(),
         "skills_index": discover(),
         "rule_index": RuleIndex([]),
+        "rule_failed_catalog": {},
     }
 
 
@@ -484,3 +485,54 @@ def test_dispatch_event_context_session_id_propagated() -> None:
         assert dispatch_ctx.priority == EventPriority.BACKGROUND
 
     asyncio.run(run())
+
+
+def test_dispatch_event_passes_rule_failed_catalog_to_the_query_handler() -> None:
+    """(D5): the catalog built at startup reaches handle_clinical_query."""
+    from unittest.mock import MagicMock, patch
+
+    from samantha_server.api.routing import dispatch_event
+    from samantha_server.engine.decision import EngineDecision
+
+    ctx = _make_ctx(current_state="ACCESSIONING", event_type="clinical_query")
+    deps = _make_minimal_deps()
+    catalog: dict[str, Any] = {}
+
+    decision = MagicMock(spec=EngineDecision)
+    decision.session_id = None
+    decision.model_copy = MagicMock(return_value=decision)
+
+    async def fake_emit(_decision: Any, _session_id: Any, **_kwargs: Any) -> SignedReceipt:
+        return MagicMock(spec=SignedReceipt)
+
+    async def run() -> None:
+        with (
+            patch(
+                "samantha_server.api.routing.handle_clinical_query", return_value=decision
+            ) as mock_clinical,
+            patch("samantha_server.api.routing.emit_receipt", side_effect=fake_emit),
+        ):
+            await dispatch_event(
+                ctx,
+                session_id="sess",
+                priority=EventPriority.ROUTINE,
+                queue_wait_us=0,
+                **{**deps, "rule_failed_catalog": catalog},
+            )
+
+        assert mock_clinical.call_args.kwargs["rule_failed_catalog"] is catalog
+
+    asyncio.run(run())
+
+
+def test_dispatch_event_requires_rule_failed_catalog_keyword() -> None:
+    """No default, so a caller that forgets to forward it fails loudly
+    instead of silently refusing every rule_failed operation.
+    """
+    import inspect
+
+    from samantha_server.api.routing import dispatch_event
+
+    param = inspect.signature(dispatch_event).parameters["rule_failed_catalog"]
+
+    assert param.default is inspect.Parameter.empty

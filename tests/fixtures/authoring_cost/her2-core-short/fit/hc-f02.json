@@ -1,0 +1,19 @@
+{
+  "fixture_id": "HC-F02",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-HCF02, Synthetic",
+    "age": 86,
+    "sex": "F",
+    "specimen_type": "Core_Biopsy",
+    "anatomic_site": "left breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 3,
+    "ordered_tests": [
+      "ER",
+      "HER2"
+    ],
+    "priority": "rush",
+    "billing_info_present": true
+  }
+}

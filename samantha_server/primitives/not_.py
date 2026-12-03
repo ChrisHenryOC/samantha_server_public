@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
-from samantha_server.models import SpecimenContext
+from samantha_server.models import FieldSource
 from samantha_server.primitives.trace import PrimitiveTrace
 
 if TYPE_CHECKING:
@@ -22,10 +22,10 @@ class Not(BaseModel, frozen=True):
 
     child: Primitive
 
-    def evaluate(self, ctx: SpecimenContext) -> bool:
+    def evaluate(self, ctx: FieldSource) -> bool:
         return not self.child.evaluate(ctx)
 
-    def trace(self, ctx: SpecimenContext) -> PrimitiveTrace:
+    def trace(self, ctx: FieldSource) -> PrimitiveTrace:
         child_trace = self.child.trace(ctx)
         return PrimitiveTrace(
             primitive="Not",

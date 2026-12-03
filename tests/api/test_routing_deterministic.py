@@ -84,6 +84,7 @@ def _make_deps(*, rule_index: Any | None = None) -> dict[str, Any]:
         "llm_client": _make_mock_llm(),
         "skills_index": discover(),
         "rule_index": rule_index if rule_index is not None else RuleIndex([]),
+        "rule_failed_catalog": {},
     }
 
 
@@ -177,6 +178,7 @@ def test_deterministic_event_emits_signed_receipt() -> None:
         "llm_client": _make_mock_llm(),
         "skills_index": discover(),
         "rule_index": _make_rule_index(),
+        "rule_failed_catalog": {},
     }
 
     async def run() -> None:
@@ -225,6 +227,7 @@ def test_no_rule_match_returns_dispatch_empty_and_receipt() -> None:
         "llm_client": _make_mock_llm(),
         "skills_index": discover(),
         "rule_index": RuleIndex([]),  # empty index → no rule matches
+        "rule_failed_catalog": {},
     }
 
     async def run() -> Any:
@@ -337,6 +340,7 @@ def test_symbolic_advance_sample_prep_resolves_to_concrete_state() -> None:
         "llm_client": _make_mock_llm(),
         "skills_index": discover(),
         "rule_index": _make_rule_index(),
+        "rule_failed_catalog": {},
     }
 
     async def run() -> tuple[Any, Any, Any]:
@@ -382,6 +386,7 @@ def test_passthrough_he_staining_resolves_to_he_qc() -> None:
         "llm_client": _make_mock_llm(),
         "skills_index": discover(),
         "rule_index": _make_rule_index(),
+        "rule_failed_catalog": {},
     }
 
     async def run() -> tuple[Any, Any, Any]:
@@ -455,6 +460,7 @@ def test_undispatched_rule_error_propagates_from_deterministic_branch() -> None:
                 llm_client=_make_mock_llm(),
                 skills_index=discover(),
                 rule_index=rule_index,
+                rule_failed_catalog={},
             )
 
     with pytest.raises(UndispatchedRuleError):
@@ -524,6 +530,7 @@ def test_dispatch_empty_unknown_event_type_increments_counter_and_warns(
             llm_client=_make_mock_llm(),
             skills_index=discover(),
             rule_index=_make_rule_index(),
+            rule_failed_catalog={},
         )
 
     with caplog.at_level(logging.WARNING, logger="samantha_server.api.routing"):
@@ -572,6 +579,7 @@ def test_dispatch_empty_known_event_no_rule_match_does_not_warn(
             llm_client=_make_mock_llm(),
             skills_index=discover(),
             rule_index=_make_rule_index(),  # real index: order_received IS a known event_type
+            rule_failed_catalog={},
         )
 
     with caplog.at_level(logging.WARNING, logger="samantha_server.api.routing"):
@@ -617,6 +625,7 @@ def test_deterministic_event_carries_both_next_state_and_session_id() -> None:
         "llm_client": _make_mock_llm(),
         "skills_index": discover(),
         "rule_index": _make_rule_index(),
+        "rule_failed_catalog": {},
     }
 
     async def run() -> tuple[Any, Any, Any]:

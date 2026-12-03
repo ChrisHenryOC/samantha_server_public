@@ -198,7 +198,7 @@ search Langfuse by `samantha.event_input_hash` → reproduce via
   — EU AI Act Article 17 audit-handoff and operator playbook.
 - [`docs/observability/drift-alarm.md`](../observability/drift-alarm.md)
   — drift-alarm webhook payload + threshold semantics.
-- [`docs/observability/replay-traces.md`](../observability/replay-traces.md)
+- `docs/observability/replay-traces.md`
   — `replay_to_langfuse` workflow.
 - [`CLAUDE.md`](../../CLAUDE.md) § "Receipt-signing key rotation"
   — rotation playbook (with key-id-bump ordering rule).

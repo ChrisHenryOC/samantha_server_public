@@ -169,15 +169,7 @@ def get_commit_sha() -> str:
     Called once at lifespan startup and cached on AppState; do not call
     per-request (each call forks a subprocess). The tests treat this as
     a public helper.
-
-    Spawn ``git`` with ``OTEL_EXPORTER_OTLP_HEADERS``
-    stripped from the inherited env. The Langfuse Basic-auth credential
-    lives in that env var when ``LANGFUSE_ENABLED=true`` (set earlier
-    in the lifespan); ``git`` does not read or forward the header, but
-    architecturally any subprocess we fan out to should not see the
-    credential by default. CWE-214.
     """
-    clean_env = {k: v for k, v in os.environ.items() if k != "OTEL_EXPORTER_OTLP_HEADERS"}
     try:
         result = subprocess.run(
             ["git", "rev-parse", "HEAD"],
@@ -185,7 +177,6 @@ def get_commit_sha() -> str:
             text=True,
             timeout=2,
             check=False,
-            env=clean_env,
         )
     except (FileNotFoundError, PermissionError, subprocess.TimeoutExpired, OSError):
         return "unknown"

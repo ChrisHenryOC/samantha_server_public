@@ -6,6 +6,14 @@ import asyncio
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pytest
+
+from samantha_server.scenarios import replay as replay_module
+
+# Captured at import, before the autouse hermeticity guard (tests/conftest.py)
+# swaps the attribute for a refusal; one test needs the real builder back.
+_REAL_REPLAY_BUILDER = replay_module._build_llm_client_for_replay
+
 
 def _make_mock_llm_client() -> MagicMock:
     """Return a mock LLMClient."""
@@ -538,7 +546,10 @@ def test_build_llm_client_omlx_returns_omlx_client() -> None:
         return httpx.Response(200, json=canned_completions_response)
 
     original_provider = cfg.LLM_PROVIDER
+    original_model = cfg.LLM_MODEL_NAME
     cfg.LLM_PROVIDER = "omlx"
+    # The served API refuses an unprofiled model, so use a profiled id.
+    cfg.LLM_MODEL_NAME = "Qwen3.5-35B-A3B-4bit"
     try:
         # Patch OMLXClient in the lifespan module to inject a stub transport.
         original_omlx_init = OMLXClient.__init__
@@ -554,6 +565,92 @@ def test_build_llm_client_omlx_returns_omlx_client() -> None:
         assert isinstance(client, OMLXClient)
     finally:
         cfg.LLM_PROVIDER = original_provider
+        cfg.LLM_MODEL_NAME = original_model
+
+
+# The served API refuses an unprofiled model in any output mode.
+
+
+def _point_at_unprofiled_omlx(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
+    """Point config at oMLX with a model id that has no profile; stub the oMLX transport."""
+    import httpx
+
+    import samantha_server.config as cfg
+    from samantha_server.llm.omlx_client import OMLXClient
+
+    monkeypatch.setattr(cfg, "LLM_PROVIDER", "omlx")
+    monkeypatch.setattr(cfg, "LLM_MODEL_NAME", "some-unprofiled-model")
+    original_init = OMLXClient.__init__
+
+    def _stub_init(self: OMLXClient, **kwargs: object) -> None:
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"data": []}))
+        original_init(self, _transport=transport)
+
+    monkeypatch.setattr(OMLXClient, "__init__", _stub_init)
+    return cfg
+
+
+@pytest.fixture
+def omlx_unprofiled(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
+    return _point_at_unprofiled_omlx(monkeypatch)
+
+
+def test_build_llm_client_unprofiled_model_in_json_mode_raises(
+    omlx_unprofiled: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from samantha_server.api.lifespan import _build_llm_client
+    from samantha_server.errors import MisconfiguredEnvironmentError
+
+    monkeypatch.setattr(omlx_unprofiled, "SAMANTHA_LLM_OUTPUT_MODE", "json")
+
+    with pytest.raises(MisconfiguredEnvironmentError) as exc_info:
+        _build_llm_client()
+
+    msg = str(exc_info.value)
+    assert "some-unprofiled-model" in msg
+    assert "samantha_server/llm/model_profiles.py" in msg
+
+
+def test_build_llm_client_unprofiled_model_in_free_text_mode_raises(
+    omlx_unprofiled: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Specimen review calls complete_json in any mode, so refusal ignores the mode."""
+    from samantha_server.api.lifespan import _build_llm_client
+    from samantha_server.errors import MisconfiguredEnvironmentError
+
+    monkeypatch.setattr(omlx_unprofiled, "SAMANTHA_LLM_OUTPUT_MODE", "free_text")
+
+    with pytest.raises(MisconfiguredEnvironmentError, match="some-unprofiled-model"):
+        _build_llm_client()
+
+
+def test_build_llm_client_allow_unprofiled_builds_in_json_mode(
+    omlx_unprofiled: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from samantha_server.api.lifespan import _build_llm_client
+    from samantha_server.llm.omlx_client import OMLXClient
+
+    monkeypatch.setattr(omlx_unprofiled, "SAMANTHA_LLM_OUTPUT_MODE", "json")
+
+    assert isinstance(_build_llm_client(allow_unprofiled=True), OMLXClient)
+
+
+def test_replay_client_builder_allows_an_unprofiled_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`replay --models` screens candidates before they have a profile."""
+    from samantha_server.llm.omlx_client import OMLXClient
+
+    # The autouse hermeticity guard replaced the builder under test with a
+    # refusal; put the real one back (only that attribute) before pointing
+    # config at the stub.
+    monkeypatch.setattr(replay_module, "_build_llm_client_for_replay", _REAL_REPLAY_BUILDER)
+    cfg = _point_at_unprofiled_omlx(monkeypatch)
+    monkeypatch.setattr(cfg, "SAMANTHA_LLM_OUTPUT_MODE", "json")
+
+    builder = replay_module._build_llm_client_for_replay
+
+    assert isinstance(builder(), OMLXClient)
 
 
 def test_build_llm_client_mlx_dispatches_to_mlx_constructor() -> None:
@@ -605,3 +702,53 @@ def test_build_llm_client_unknown_provider_raises_misconfigured_error() -> None:
         assert "omlx" in msg
     finally:
         cfg.LLM_PROVIDER = original_provider
+
+
+def test_build_app_state_builds_the_rule_failed_catalog(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,  # type: ignore[name-defined]  # noqa: F821
+    receipts_test_isolation: None,
+) -> None:
+    """(D5): the catalog is built once at startup and lives beside rule_index."""
+    from unittest.mock import MagicMock
+
+    import samantha_server.config as cfg
+
+    monkeypatch.setattr(cfg, "RECEIPTS_DB_PATH", str(tmp_path / "receipts.db"))
+    monkeypatch.setattr(cfg, "WEB_CONCURRENCY", 1)
+
+    from samantha_server.api.lifespan import build_app_state
+
+    mock_llm = MagicMock()
+    mock_llm.model_id = "test-model"
+    state = build_app_state(_llm_client_override=mock_llm)
+    try:
+        assert state.rule_failed_catalog is not None
+        assert set(state.rule_failed_catalog) == {"ACC-006"}
+        assert state.rule_failed_catalog["ACC-006"].spec.rule_id == "ACC-006"
+    finally:
+        asyncio.run(state.aclose())
+
+
+def test_build_app_state_raises_misconfigured_on_an_unbuildable_catalog(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,  # type: ignore[name-defined]  # noqa: F821
+    receipts_test_isolation: None,
+) -> None:
+    """(D5): a rule_failed allowlist the rule index cannot satisfy fails startup
+    with the build_app_state misconfiguration error, not a bare ValueError."""
+    from unittest.mock import MagicMock
+
+    import pytest
+
+    import samantha_server.api.lifespan as lifespan
+    import samantha_server.config as cfg
+    from samantha_server.errors import MisconfiguredEnvironmentError
+    from samantha_server.rules.loader import RuleIndex
+
+    monkeypatch.setattr(cfg, "RECEIPTS_DB_PATH", str(tmp_path / "receipts.db"))
+    monkeypatch.setattr(cfg, "WEB_CONCURRENCY", 1)
+    monkeypatch.setattr(lifespan, "_load_rule_index", lambda: RuleIndex([]))
+
+    with pytest.raises(MisconfiguredEnvironmentError, match="ACC-006"):
+        lifespan.build_app_state(_llm_client_override=MagicMock())

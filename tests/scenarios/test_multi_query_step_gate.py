@@ -27,6 +27,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tests.llm.query_response_helpers import free_answer_json, order_row
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -60,7 +62,7 @@ def _make_two_query_step_scenario(
                 "event_type": "clinical_query",
                 "event_data": {
                     "query": "What orders are pending? (step 1)",
-                    "orders": [],
+                    "orders": [order_row(order_id) for order_id in expected_order_ids],
                 },
                 "expected_output": {
                     "next_state": "ACCESSIONING",
@@ -74,7 +76,7 @@ def _make_two_query_step_scenario(
                 "event_type": "clinical_query",
                 "event_data": {
                     "query": "What orders are pending? (step 2)",
-                    "orders": [],
+                    "orders": [order_row(order_id) for order_id in expected_order_ids],
                 },
                 "expected_output": {
                     "next_state": "ACCESSIONING",
@@ -91,7 +93,7 @@ def _make_two_query_step_scenario(
 
 def _make_stub_bad_first_call(order_id: str) -> MagicMock:
     """Stub where complete_json call 1 returns non-JSON text (parse failure)
-    and call 2 returns a valid QueryResponseV1.
+    and call 2 returns a valid QueryResponseV2.
 
     After the fix, the parse failure on call 1 must surface as
     status='invalid_json' for step 1.  Before the fix, the gate only checks
@@ -107,9 +109,7 @@ def _make_stub_bad_first_call(order_id: str) -> MagicMock:
         latency_us=100,
     )
     good_response = LLMResponse(
-        text=json.dumps(
-            {"answer_type": "order_list", "order_ids": [order_id], "reasoning": "ok", "caveats": ""}
-        ),
+        text=free_answer_json("order_list", [order_id], reasoning="ok"),
         input_tokens=5,
         output_tokens=12,
         model_id="stub-multi-query",
@@ -218,7 +218,7 @@ class TestMultiQueryStepGate:
                     "event_type": "clinical_query",
                     "event_data": {
                         "query": "What orders are pending?",
-                        "orders": [],
+                        "orders": [order_row(order_id)],
                     },
                     "expected_output": {
                         "next_state": "ACCESSIONING",
@@ -234,14 +234,7 @@ class TestMultiQueryStepGate:
         stub = MagicMock()
         stub.model_id = "stub-single"
         stub.complete_json.return_value = LLMResponse(
-            text=json.dumps(
-                {
-                    "answer_type": "order_list",
-                    "order_ids": [order_id],
-                    "reasoning": "ok",
-                    "caveats": "",
-                }
-            ),
+            text=free_answer_json("order_list", [order_id], reasoning="ok"),
             input_tokens=5,
             output_tokens=12,
             model_id="stub-single",

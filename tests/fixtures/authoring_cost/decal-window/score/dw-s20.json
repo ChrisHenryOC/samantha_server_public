@@ -1,0 +1,19 @@
+{
+  "fixture_id": "DW-S20",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWS20, Synthetic",
+    "age": 88,
+    "sex": "F",
+    "specimen_type": "excision",
+    "anatomic_site": "left axillary lymph node",
+    "fixative": "formalin",
+    "fixation_time_hours": 5.9,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "decalcified": true
+  }
+}

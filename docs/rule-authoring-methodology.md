@@ -84,7 +84,7 @@ IHC-002/003 vs IHC-004/005, RES-001 vs RES-002).
 
 The `list_applicable_rules` kernel gate is the boundary that enforces
 this contract. Any deterministic transition flows through it; the
-[`tool-catalog.md`](tool-catalog.md) doc surfaces the same gate to the
+`tool-catalog.md` doc surfaces the same gate to the
 LLM path under a vendor-neutral signature.
 
 ## 3. Rules vs. skills
@@ -349,32 +349,28 @@ PR that lands the transcript file under
 ## 9. CI gates
 
 Every change to a rule, skill, primitive, or engine module runs
-through CI before merge. The pre-merge contract is **convention-based**
-(branch protection is unavailable on the free private GitHub plan;
-see `docs/plans/ci-implementation.md` § 2),
-so reviewers must check that all CI jobs are green before merging.
+through the local gate before it is pushed. There is no remote CI: the
+gate is [`scripts/ci/run.sh`](../scripts/ci/run.sh), and the
+[`.githooks/pre-push`](../.githooks/pre-push) hook runs it before every
+push once a clone has enabled the hook with
+[`scripts/bootstrap/setup-local-ci.sh`](../scripts/bootstrap/setup-local-ci.sh).
+The points most relevant to rule and skill authors:
 
-The full CI shape is documented in
-`docs/plans/ci-implementation.md`. The
-points most relevant to rule and skill authors:
+### 9.1 What the gate runs
 
-### 9.1 Per-PR cadence
-
-CI runs one tier: **per-PR validate**, on every PR and every push to
-`main`. Full pytest, ruff, mypy `--strict`, markdownlint, gitleaks,
-plus the architectural-invariant tests. Runs from
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml). The
+The gate has one tier, run on every push: `uv lock --locked`, ruff
+format check and lint, mypy `--strict`, full pytest with the coverage
+gate (which includes the architectural-invariant tests),
+markdownlint, and gitleaks. The
 [`conftest.py`](../conftest.py) `_forbid_real_network` fixture
 blocks outbound calls to non-loopback hosts as a defense-in-depth
 guard.
 
 There is no scheduled real-API tier. The project uses a local
-LLM (MLX-family) and does not call cloud LLM APIs by design.
-GitHub Actions runners cannot run the local model anyway (no GPU /
-no Apple Silicon), so per-PR LLM-touching tests run against an
-in-process fake. Full-LLM validation against the real loaded model
-happens on developer machines via the `/replay-scenarios` slash
-command.
+LLM (MLX-family) and does not call cloud LLM APIs by design. The gate
+needs no loaded model: LLM-touching tests run against an in-process
+fake. Full-LLM validation against the real loaded model happens on
+developer machines via the `/replay-scenarios` slash command.
 
 ### 9.2 Architectural-invariant tests
 
@@ -382,14 +378,15 @@ All four CLAUDE.md "Architectural invariants" are pinned in CI:
 
 - **Deterministic-path purity** —
   [`tests/architectural/test_deterministic_purity.py`](../tests/architectural/test_deterministic_purity.py)
-  walks the AST under `primitives/`, `rules/`, `engine/`, `models/`,
-  `scenarios/`, `receipts/`, `skills/` and forbids LLM/network/
-  non-determinism imports. **`samantha_server/llm/` and
-  `samantha_server/tools/` are out of scope by design** — that's
-  where Phase 2 LLM-bearing code lands without fighting the test.
-  An allowlist constant at the top of the file holds reviewer-visible
-  exceptions (one entry today: `evaluator.py` may import `time` for
-  `perf_counter_ns`).
+  walks the AST under the directories in its `_REQUIRED_PATHS`
+  (`primitives/`, `rules/`, `engine/`, `models/`, `scenarios/`,
+  `receipts/`, `skills/`, `tools/`) and forbids LLM/network/
+  non-determinism imports. **`samantha_server/llm/` is out of scope by
+  design** — that's where LLM-bearing code lives without fighting the
+  test. The `_ALLOWED` constant holds the reviewer-visible exceptions,
+  each citing the issue that authorizes it (for example `evaluator.py`
+  may import `time` for `perf_counter_ns`, and `engine/decision.py` may
+  import shared schema types from `llm/schemas.py`).
 - **`list_applicable_rules` enforcement** —
   [`tests/engine/test_evaluator.py`](../tests/engine/test_evaluator.py)
   (the `TestUndispatchedRuleError` class)
@@ -533,7 +530,7 @@ Two consequences worth pinning down before reading the transcripts:
   the 40-rule corpus that anchors every primitive choice.
 - [`docs/rules/conventions.md`](rules/conventions.md) — outcome
   prefix and field-naming rules for the YAML specs.
-- [`docs/tool-catalog.md`](tool-catalog.md) — the four LLM-facing
+- `docs/tool-catalog.md` — the four LLM-facing
   tools the engine will expose in W1 Phase 3, including the
   `list_applicable_rules` dispatcher boundary.
 - `samantha_server/rules/specs/` — the 40 authored rule YAMLs.

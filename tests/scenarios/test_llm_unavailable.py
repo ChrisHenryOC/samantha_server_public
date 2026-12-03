@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from samantha_server.errors import LLMInferenceError, LLMTimeoutError
+from tests.llm.query_response_helpers import free_answer_json, order_row
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -47,7 +48,7 @@ def _write_query_scenario(tmp_path: Path, scenario_id: str) -> None:
                 "event_type": "clinical_query",
                 "event_data": {
                     "query": "What orders are pending?",
-                    "orders": [],
+                    "orders": [order_row("ORD-285-001"), order_row("ORD-285-WRONG")],
                     "scenario_id": scenario_id,
                 },
                 "expected_output": {
@@ -222,7 +223,7 @@ class TestSlice1QueryLlmUnavailable:
         stub = MagicMock()
         stub.model_id = "stub-model"
         stub.complete_json.return_value = LLMResponse(
-            text='{"answer_type": "order_list", "order_ids": ["ORD-285-001"]}',
+            text=free_answer_json("order_list", ["ORD-285-001"]),
             input_tokens=10,
             output_tokens=5,
             model_id="stub-model",
@@ -266,7 +267,7 @@ class TestSlice1QueryLlmUnavailable:
         stub.model_id = "stub-model"
         # Fixture expects ["ORD-285-001"]; stub returns a different ID.
         stub.complete_json.return_value = LLMResponse(
-            text='{"answer_type": "order_list", "order_ids": ["ORD-285-WRONG"]}',
+            text=free_answer_json("order_list", ["ORD-285-WRONG"]),
             input_tokens=10,
             output_tokens=5,
             model_id="stub-model",

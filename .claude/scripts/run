@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Runs a harness script under .claude/scripts/ as a module:
+#   .claude/scripts/run chain.args 283 auto
+# Sets PYTHONPATH so `chain`, `review`, `todo` resolve as top-level packages,
+# and execs through uv so the project interpreter is used.
+set -euo pipefail
+REPO_ROOT="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+# This wrapper is the allow-list behind the `Bash(.claude/scripts/run:*)`
+# permission grant: it may only exec modules that physically exist under
+# .claude/scripts/, so the grant can't be used to launch arbitrary stdlib
+# or third-party modules (e.g. `http.server`).
+if [ "$#" -eq 0 ]; then
+  echo "usage: .claude/scripts/run <module> [args...]" >&2
+  exit 2
+fi
+
+module="$1"
+module_path="$(echo "$module" | tr '.' '/')"
+if [[ ! "$module" =~ ^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)+$ ]] \
+  || [ ! -f "$REPO_ROOT/.claude/scripts/${module_path}.py" ]; then
+  echo "run: unknown harness module: $module" >&2
+  exit 2
+fi
+
+export PYTHONPATH=".claude/scripts${PYTHONPATH:+:$PYTHONPATH}"
+exec uv run python -m "$@"

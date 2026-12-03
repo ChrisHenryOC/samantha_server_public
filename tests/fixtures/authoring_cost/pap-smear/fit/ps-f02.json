@@ -1,0 +1,18 @@
+{
+  "fixture_id": "PS-F02",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSF02, Synthetic",
+    "age": 52,
+    "sex": "M",
+    "specimen_type": "touch_prep",
+    "anatomic_site": "right breast, 2 o'clock",
+    "fixative": "formalin",
+    "ordered_tests": [
+      "H&E",
+      "Ki-67"
+    ],
+    "priority": "routine",
+    "billing_info_present": true
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "fixture_id": "PS-S03",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS03, Synthetic",
+    "age": 85,
+    "sex": "F",
+    "specimen_type": "core_biopsy",
+    "anatomic_site": "left breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 24.0,
+    "ordered_tests": [
+      "H&E",
+      "HER2"
+    ],
+    "priority": "routine",
+    "billing_info_present": true
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "fixture_id": "HC-S18",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-HCS18, Synthetic",
+    "age": 26,
+    "sex": "F",
+    "specimen_type": "core_biopsy",
+    "anatomic_site": "right breast, retroareolar",
+    "fixative": "formalin",
+    "fixation_time_hours": 2,
+    "ordered_tests": [
+      "HER2",
+      "HER2/neu FISH"
+    ],
+    "priority": "stat",
+    "billing_info_present": false
+  }
+}

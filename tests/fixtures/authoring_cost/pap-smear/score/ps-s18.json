@@ -1,0 +1,20 @@
+{
+  "fixture_id": "PS-S18",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS18, Synthetic",
+    "age": 71,
+    "sex": "F",
+    "specimen_type": "fine_needle_aspiration",
+    "anatomic_site": "left breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 36.0,
+    "ordered_tests": [
+      "ER",
+      "PR",
+      "HER2"
+    ],
+    "priority": "routine",
+    "billing_info_present": false
+  }
+}

@@ -53,6 +53,8 @@ Prompt and response content are never included (PHI boundary).
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import time
 from contextvars import ContextVar
@@ -66,14 +68,19 @@ from samantha_server.errors import (
     LLMModelLoadError,
     LLMTimeoutError,
 )
-from samantha_server.llm.chat_template_config import chat_template_kwargs_for
 from samantha_server.llm.client import ChatMessage, LLMResponse
+from samantha_server.llm.model_profiles import profile_for
 
 _logger = logging.getLogger(__name__)
 
 # Path probed at construction time: GET /v1/models verifies the server is
 # reachable and the models list is available (OpenAI shape).
 _PROBE_PATH: Final = "/v1/models"
+# Best-effort engine identity probe; oMLX publishes its name and
+# version in the OpenAPI document's info block.
+_OPENAPI_PATH: Final = "/openapi.json"
+_ENGINE_UNKNOWN: Final = "unknown"
+
 _COMPLETIONS_PATH: Final = "/v1/completions"
 _CHAT_COMPLETIONS_PATH: Final = "/v1/chat/completions"
 
@@ -92,6 +99,12 @@ _PROBE_TIMEOUT: Final = httpx.Timeout(10.0)
 # the seeded timing dict is invisible across threads without explicit
 # copy_context propagation.
 _REQUEST_TIMING: ContextVar[dict[str, int] | None] = ContextVar("_REQUEST_TIMING", default=None)
+
+
+def _schema_digest(schema: dict[str, Any]) -> str:
+    """Sha256 hex of the canonical JSON of the schema sent as response_format."""
+    canonical = json.dumps(schema, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def _on_request(request: httpx.Request) -> None:
@@ -219,14 +232,20 @@ class OMLXClient:
         self._timeout_s: float = config.LLM_OMLX_TIMEOUT_S
         self._model_id: str = config.LLM_MODEL_NAME
 
-        # Explicit constructor kwarg wins over the per-model auto-lookup.
-        # When unset, fall back to chat_template_config so simply pointing
-        # the runtime at a model in the table (e.g., via env LLM_MODEL_NAME)
-        # is sufficient to enable model-specific kwargs like enable_thinking.
+        # The profile registered for the exact served id, or None
+        # (unprofiled: defaults, no kwargs).
+        self._profile = profile_for(self._model_id)
+
+        # Explicit constructor kwarg wins over the profile's kwargs. When
+        # unset, pointing the runtime at a profiled model (e.g., via env
+        # LLM_MODEL_NAME) is sufficient to enable its chat-template kwargs.
+        self._chat_template_kwargs: dict[str, Any] | None
         if chat_template_kwargs is not None:
-            self._chat_template_kwargs: dict[str, Any] | None = chat_template_kwargs
+            self._chat_template_kwargs = chat_template_kwargs
+        elif self._profile is not None:
+            self._chat_template_kwargs = dict(self._profile.chat_template_kwargs)
         else:
-            self._chat_template_kwargs = chat_template_kwargs_for(self._model_id)
+            self._chat_template_kwargs = None
 
         # Pre-build headers once — auth is stable for the client's lifetime.
         self._headers: dict[str, str] = {}
@@ -257,6 +276,51 @@ class OMLXClient:
         # Construction probe — verify the server responds with valid model list.
         self._probe(_transport=_transport)
 
+        # Engine identity, read once. Never raises.
+        self._engine_name, self._engine_version = self._probe_engine(_transport=_transport)
+
+    @property
+    def engine_name(self) -> str:
+        """Engine name from /openapi.json info.title, or "unknown" if the probe failed."""
+        return self._engine_name
+
+    @property
+    def engine_version(self) -> str:
+        """Engine version from /openapi.json info.version, or "unknown" if the probe failed."""
+        return self._engine_version
+
+    def _probe_engine(self, *, _transport: httpx.BaseTransport | None) -> tuple[str, str]:
+        """Read (name, version) from GET /openapi.json; "unknown" for anything missing.
+
+        Best-effort: unlike _probe, no failure here may block construction.
+        Exception messages are not logged (CWE-312, same as _probe).
+        """
+        name = version = _ENGINE_UNKNOWN
+        try:
+            response = self._probe_get(_OPENAPI_PATH, _transport=_transport)
+            if not response.is_success:
+                reason = f"HTTP {response.status_code}"
+            else:
+                info = response.json()["info"]
+                title, ver = info.get("title"), info.get("version")
+                name = title if isinstance(title, str) else _ENGINE_UNKNOWN
+                version = ver if isinstance(ver, str) else _ENGINE_UNKNOWN
+                reason = "name or version missing from response"
+        except Exception as exc:
+            reason = type(exc).__name__
+        if _ENGINE_UNKNOWN in (name, version):
+            _logger.warning("oMLX engine probe recorded 'unknown': %s", reason)
+        return name, version
+
+    def _probe_get(self, path: str, *, _transport: httpx.BaseTransport | None) -> httpx.Response:
+        """GET *path* on a throwaway short-timeout client (startup probes only)."""
+        with httpx.Client(
+            base_url=self._base_url,
+            timeout=_PROBE_TIMEOUT,
+            transport=_transport,
+        ) as probe_client:
+            return probe_client.get(path, headers=self._headers)
+
     def _probe(self, *, _transport: httpx.BaseTransport | None) -> None:
         """Send GET /v1/models to verify the oMLX server is reachable and ready.
 
@@ -268,16 +332,7 @@ class OMLXClient:
         missing ``data`` key).
         """
         try:
-            # Use a short-timeout client for the probe to avoid blocking startup.
-            with httpx.Client(
-                base_url=self._base_url,
-                timeout=_PROBE_TIMEOUT,
-                transport=_transport,
-            ) as probe_client:
-                response = probe_client.get(
-                    _PROBE_PATH,
-                    headers=self._headers,
-                )
+            response = self._probe_get(_PROBE_PATH, _transport=_transport)
         except Exception as exc:
             # Strip the exception message to prevent bearer-token leakage (CWE-312):
             # httpx may embed the originating Request (with headers) in __str__.
@@ -318,6 +373,10 @@ class OMLXClient:
     def model_id(self) -> str:
         """Constant model identifier this client returns in every LLMResponse."""
         return self._model_id
+
+    @property
+    def _profile_version(self) -> int | None:
+        return self._profile.version if self._profile is not None else None
 
     def _timed_post(self, path: str, body: dict[str, Any]) -> httpx.Response:
         """Issue a POST and emit a structured timing log.
@@ -371,8 +430,9 @@ class OMLXClient:
         # Truthy check (not `is not None`): an explicit empty dict from the
         # caller means "no override" — treat it identically to None and
         # omit the field.
-        if self._chat_template_kwargs:
-            body["chat_template_kwargs"] = self._chat_template_kwargs
+        chat_template_kwargs = self._chat_template_kwargs or None
+        if chat_template_kwargs:
+            body["chat_template_kwargs"] = chat_template_kwargs
 
         _start_ns = time.perf_counter_ns()
         try:
@@ -462,6 +522,10 @@ class OMLXClient:
             # values to None at runtime; mypy can't see across that boundary,
             # so the assignment from the wire-typed `str | None` here is fine.
             finish_reason=finish_reason,  # type: ignore[arg-type]
+            engine_name=self._engine_name,
+            engine_version=self._engine_version,
+            chat_template_kwargs=chat_template_kwargs,
+            profile_version=self._profile_version,
         )
 
     def complete_json(
@@ -506,8 +570,9 @@ class OMLXClient:
         # Truthy check (not `is not None`): an explicit empty dict from the
         # caller means "no override" — treat it identically to None and
         # omit the field.
-        if self._chat_template_kwargs:
-            body["chat_template_kwargs"] = self._chat_template_kwargs
+        chat_template_kwargs = self._chat_template_kwargs or None
+        if chat_template_kwargs:
+            body["chat_template_kwargs"] = chat_template_kwargs
 
         _start_ns = time.perf_counter_ns()
         try:
@@ -592,4 +657,25 @@ class OMLXClient:
             # values to None at runtime; mypy can't see across that boundary,
             # so the assignment from the wire-typed `str | None` here is fine.
             finish_reason=finish_reason,  # type: ignore[arg-type]
+            grammar_enforced=self._grammar_enforced(response),
+            engine_name=self._engine_name,
+            engine_version=self._engine_version,
+            chat_template_kwargs=chat_template_kwargs,
+            json_schema_digest=_schema_digest(schema),
+            profile_version=self._profile_version,
         )
+
+    def _grammar_enforced(self, response: httpx.Response) -> bool | None:
+        """(F15): oMLX sends a Warning header when response_format falls
+        back to prompt injection. Its absence proves enforcement only when the
+        engine version is known; after a failed engine probe it proves nothing.
+        """
+        if response.headers.get("warning") is not None:
+            # No prompt/response content here (PHI boundary).
+            _logger.warning(
+                "oMLX fell back to prompt injection for response_format (model=%s); "
+                "grammar not enforced",
+                self._model_id,
+            )
+            return False
+        return None if self._engine_version == _ENGINE_UNKNOWN else True

@@ -21,28 +21,6 @@ This creates `.venv/` inside `charts/` — a separate environment from `samantha
 
 Sweep files already live at `../results/baselines/*.txt`. No fetch step required.
 
-### Langfuse traces
-
-Set environment variables first:
-
-```sh
-export LANGFUSE_HOST=https://your-langfuse-instance
-export LANGFUSE_PUBLIC_KEY=pk-...
-export LANGFUSE_SECRET_KEY=sk-...
-```
-
-Then call the client from Python:
-
-```python
-from samantha_charts.data.langfuse_client import LangfuseClient
-
-client = LangfuseClient()
-traces = client.fetch_traces(limit=500)
-```
-
-A standalone `uv run python -m samantha_charts.fetch` entry point is planned
-(see scope).
-
 ### Receipts
 
 ```python

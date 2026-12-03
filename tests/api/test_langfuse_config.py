@@ -225,12 +225,14 @@ def _restore_config(monkeypatch: pytest.MonkeyPatch) -> None:
     true, an unset flag + empty keys would itself raise during teardown.
     """
     yield
-    import samantha_server.config as cfg
-
     monkeypatch.setenv("LANGFUSE_ENABLED", "false")
     monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
     monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
     monkeypatch.delenv("LANGFUSE_BASE_URL", raising=False)
     monkeypatch.delenv("READYZ_LANGFUSE_PROBE_TIMEOUT_SEC", raising=False)
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    # Import only after the env is clean: a test whose first import of config
+    # raised leaves it out of sys.modules, so this import re-executes it.
+    import samantha_server.config as cfg
+
     importlib.reload(cfg)

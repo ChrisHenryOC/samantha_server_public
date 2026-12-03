@@ -332,6 +332,71 @@ def test_consume_forwards_prompt_timestamp_to_dispatch_event() -> None:
     asyncio.run(run())
 
 
+def test_consume_forwards_rule_failed_catalog_to_dispatch_event() -> None:
+    """_consume forwards AppState.rule_failed_catalog into dispatch_event.
+    Without it every rule_failed operation is silently refused in production.
+    """
+    from samantha_server.api.app import _consume
+    from samantha_server.rules.query_executor import CatalogEntry
+
+    captured: dict[str, Any] = {}
+    catalog: dict[str, CatalogEntry] = {}
+
+    async def _fake_dispatch(*args: Any, **kwargs: Any) -> Any:
+        captured["rule_failed_catalog"] = kwargs.get("rule_failed_catalog", "missing")
+        decision = EngineDecision(
+            applied_rule_id=None,
+            next_state="ACCESSIONING",
+            flags_added=(),
+            flags_cleared=(),
+            outcome="query_response",
+            also_matched=(),
+            dispatched_rule_ids=(),
+            event_input_hash="a" * 64,
+            primitive_traces={},
+            latency_us=0,
+            session_id=kwargs["session_id"],
+        )
+        import samantha_server.config as cfg
+        from samantha_server.receipts.signing import sign_decision
+
+        receipt = sign_decision(
+            decision,
+            key_id=cfg.RECEIPT_SIGNING_KEY_ID,
+            signing_key=cfg.RECEIPT_SIGNING_KEY,
+        )
+        ctx = EventDispatchContext(
+            session_id=kwargs["session_id"],
+            priority=kwargs["priority"],
+            routing_path="llm",
+            queue_wait_us=kwargs["queue_wait_us"],
+        )
+        return decision, ctx, receipt
+
+    async def run() -> None:
+        state = _make_app_state_for_consume()
+        state.rule_failed_catalog = catalog
+        future: asyncio.Future[Any] = asyncio.get_event_loop().create_future()
+        payload = _QueuePayload(
+            future=future,
+            ctx_dict=_make_clinical_query_ctx_dict(),
+            session_id="catalog-test-1",
+            priority=EventPriority.ROUTINE,
+        )
+        await state.queue.put(payload, EventPriority.ROUTINE)
+
+        with patch("samantha_server.api.routing.dispatch_event", side_effect=_fake_dispatch):
+            task = asyncio.create_task(_consume(state))
+            await asyncio.wait_for(future, timeout=5.0)
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+        assert captured["rule_failed_catalog"] is catalog
+
+    asyncio.run(run())
+
+
 def test_consume_forwards_user_role_to_dispatch_event() -> None:
     """S5 PR243 review H3: _consume forwards _QueuePayload.user_role into
     event_data["user_role"] via the copy-on-write rewrite in app.py.

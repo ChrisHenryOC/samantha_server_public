@@ -1,0 +1,18 @@
+{
+  "fixture_id": "PS-F09",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSF09, Synthetic",
+    "age": 66,
+    "sex": "F",
+    "specimen_type": "cytology",
+    "anatomic_site": "left breast, upper outer quadrant",
+    "fixative": "alcohol",
+    "fixation_time_hours": 5.0,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "stat",
+    "billing_info_present": true
+  }
+}

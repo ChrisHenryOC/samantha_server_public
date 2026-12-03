@@ -95,7 +95,12 @@ load_dotenv(dotenv_path=_ENV_PATH, override=False)
 # new security-critical sentinel keys: add a setdefault above. The
 # config-attribute names live in samantha_server/config.py.
 _DOTENV_VALUES = dotenv_values(_ENV_PATH)
-for _lf_key in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL"):
+for _lf_key in (
+    "LANGFUSE_PUBLIC_KEY",
+    "LANGFUSE_SECRET_KEY",
+    "LANGFUSE_BASE_URL",
+    "LANGFUSE_ALLOWED_HOST",
+):
     # Use `in` (not truthiness) so an explicitly-blanked `.env` value
     # (e.g. `LANGFUSE_PUBLIC_KEY=`) overrides a shell-exported value
     # rather than silently falling through to it. Empty-string

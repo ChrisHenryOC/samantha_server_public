@@ -18,8 +18,8 @@ a dummy key.
 > one canonical scenario per *category* — there is no tier hierarchy
 > across the LLM-bound categories (`query/`, `unknown_input/`,
 > `hallucination/`); each category exercises a different part of the
-> runtime (free-text retrieval, preflight clarification, Stage B
-> grounded-check). This transcript and its two siblings
+> runtime (free-text retrieval, preflight clarification, and the Stage B
+> grounded-check, since removed). This transcript and its two siblings
 > ([`llm-unknown.md`](llm-unknown.md), [`llm-hallucination.md`](llm-hallucination.md))
 > are the canonical methodology examples for the LLM path.
 
@@ -69,9 +69,9 @@ ctx = SpecimenContext(
 )
 ```
 
-`event.event_type == "clinical_query"` is the dispatcher key the
-router-shim reads first.
-[`router.route()`](../../samantha_server/llm/router.py) routes this
+`event.event_type == "clinical_query"` is the key the orchestrator
+routes on.
+[`dispatch_event()`](../../samantha_server/api/routing.py) routes this
 context to `handle_clinical_query` after the state-precedence check
 (`current_state` is not `PENDING_LLM_REVIEW`) and after preflight
 returns `PreflightOk()` (no missing required fields, no unknown
@@ -229,10 +229,10 @@ fields. The skill's grounding clause held.
 `handle_clinical_query` returns an `EngineDecision` with
 `outcome="query_response"`, `applied_rule_id=None`, and
 `next_state=ctx.current_state` (the engine never proposes a transition
-from a query). The router-shim's
-[`_finalize`](../../samantha_server/llm/router.py) helper signs the
-decision via `sign_decision` and persists the resulting `SignedReceipt`
-to the configured store. The receipt below was generated under the
+from a query). `dispatch_event()` then calls
+[`emit_receipt()`](../../samantha_server/api/receipt_emission.py), the
+receipt chokepoint, which signs the decision via `sign_decision` and
+persists the resulting `SignedReceipt` to the configured store. The receipt below was generated under the
 dummy signing key (`bytes(32)` — 32 zero bytes) for transcript
 purposes; do not use this key in any real environment.
 

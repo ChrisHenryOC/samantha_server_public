@@ -7,10 +7,39 @@ LLM consulted only at a narrow chokepoint for the cases it cannot, and a
 auditable after the fact.
 
 This repository is a sanitized public mirror of the working
-`samantha_server` codebase. It accompanies the CONVEX 2026 talk and is
-meant to be read as an architecture, not run as a product. The full
-scenario corpus, rule catalog, skill catalog, evaluation harness, and
-charting pipeline are all included.
+`samantha_server` codebase. It accompanies the CONVEX 2026 and YOW 2026
+talks and is meant to be read as an architecture, not run as a product.
+The full scenario corpus, rule catalog, skill catalog, evaluation
+harness, and charting pipeline are all included. The tree as it stood
+for CONVEX 2026 (v0.1) is the
+[`convex-2026`](https://github.com/ChrisHenryOC/samantha_server_public/tree/convex-2026)
+tag.
+
+## What's new in v0.2
+
+v0.1 reached 151/151 on one model. v0.2 reaches it on four:
+Qwen3-Next-80B-A3B-Instruct-4bit, gemma-4-31b-it-4bit,
+Qwen3.8-27B-MLX-4bit, and Qwen3.6-35B-A3B-4bit.
+
+The change that got there is **typed query operations, executed by the
+rules engine**. On the query path the model no longer writes the answer.
+It picks one of four operations (`list_orders`, `rank_orders`,
+`order_status`, `cannot_answer`) and its arguments; the engine executes
+it and computes the order list. The model never writes an answer label
+or an order-ID list on that path. The design is in
+[`docs/design/query-operations-design.md`](docs/design/query-operations-design.md).
+
+v0.2 also adds a per-model profile registry, engine provenance (engine
+version, grammar state, schema digest) in signed receipts, refusals with
+a signed receipt for truncated or grammar-unenforced responses, and
+variant replay (renamed IDs, distractor orders, paraphrases) outside the
+151-scenario count.
+
+**How to read the numbers.** They come from one frozen configuration:
+oMLX v0.6.4 with the grammar on, five sweeps (N=5), temperature 0.
+"151/151" means every fixture passed in all five sweeps, with zero
+unsafe errors on the variants. The corpus is curated and the prompts
+were tuned against it, so this is not a deployment failure rate.
 
 ## External references
 
@@ -49,9 +78,10 @@ are stripped or hashed before any model payload is built.
 | `samantha_server/rules/specs/` | The rule catalog: one YAML per rule (44 rules). |
 | `samantha_server/skills/specs/<name>/SKILL.md` | The LLM-consultable skill catalog (agentskills.io format). |
 | `samantha_server/receipts/` | Receipt signing, storage, and audit (`signing.py`, `store.py`, `audit.py`, `schema.sql`). |
-| `samantha_server/llm/` | The LLM client, handlers, and chat-template config (local MLX-family models). |
+| `samantha_server/rules/query_executor.py` | The executor for the typed query operations (`samantha_server/models/query_operations.py`). |
+| `samantha_server/llm/` | The LLM client, handlers, and per-model profile registry (local MLX-family models). |
 | `samantha_server/scenarios/` | The replay harness that drives the corpus through the real engine. |
-| `tests/fixtures/scenarios/` | The 149-scenario evaluation corpus (synthetic data only). |
+| `tests/fixtures/scenarios/` | The 151-scenario evaluation corpus (synthetic data only). |
 | `charts/` | The matplotlib charting pipeline; rendered PNGs in `charts/output/`. |
 
 ### Where to start reading
@@ -95,15 +125,17 @@ uv run python -m samantha_server.scenarios.replay tests/fixtures/scenarios/
 
 The deterministic categories (`rule_coverage`, `multi_rule`,
 `accumulated_state`) run with no LLM and are guaranteed reproducible. The
-LLM-path categories (`query`, `unknown_input`, `hallucination`) require a
-local OpenAI-compatible MLX server (oMLX) configured via `.env`; without
-one, run the deterministic categories only. The harness exits non-zero on
-any regression below the accuracy gate.
+LLM-path categories (`query`, `unknown_input`, `hallucination`,
+`llm_review`) require a local OpenAI-compatible MLX server (oMLX)
+configured via `.env`; without one, run the deterministic categories
+only. The harness exits non-zero on any regression below the accuracy
+gate.
 
 > Note: the gate hooks under `.githooks/` and the local CI script
-> `scripts/ci/run.sh` assume a local oMLX server is reachable (the test
-> suite probes it). They are included to document the development gate,
-> not as a turnkey setup for external clones.
+> `scripts/ci/run.sh` document the maintainer's development gate; they
+> are not a turnkey setup for external clones. The default test suite
+> needs no oMLX server: tests that call a live model are marked
+> (`live_llm`, `local_omlx`) and excluded unless selected with `-m`.
 
 ## How to read a receipt
 

@@ -17,7 +17,7 @@ context (`fixative="ethanol"`); receipts signed under a dummy key.
 > *preflight-then-clarify* flow; its siblings are
 > [`llm-query.md`](llm-query.md) (free-text clinical lookup) and
 > [`llm-hallucination.md`](llm-hallucination.md) (Stage B grounded-check
-> refusal).
+> refusal, since removed).
 
 The fixture corpus under `tests/fixtures/scenarios/unknown_input/`
 ships scenarios that exercise rule-authored unknown-handling paths
@@ -81,8 +81,9 @@ ctx = SpecimenContext(
 )
 ```
 
-The router-shim's [`route()`](../../samantha_server/llm/router.py)
-runs in fixed order:
+The orchestrator's
+[`dispatch_event()`](../../samantha_server/api/routing.py) runs in
+fixed order:
 
 1. **State check.** `current_state != "PENDING_LLM_REVIEW"`, so the
    specimen-review handler does not preempt.

@@ -1,0 +1,19 @@
+{
+  "fixture_id": "DW-S07",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWS07, Synthetic",
+    "age": 77,
+    "sex": "F",
+    "specimen_type": "core_biopsy",
+    "anatomic_site": "left breast",
+    "fixative": "10% neutral buffered formalin",
+    "fixation_time_hours": 6.0,
+    "ordered_tests": [
+      "ER"
+    ],
+    "priority": "stat",
+    "billing_info_present": true,
+    "decalcified": true
+  }
+}

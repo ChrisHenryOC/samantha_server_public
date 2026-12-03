@@ -69,6 +69,7 @@ def _make_deps(*, rule_index: Any) -> dict[str, Any]:
         "llm_client": _make_mock_llm(),
         "skills_index": discover(),
         "rule_index": rule_index,
+        "rule_failed_catalog": {},
         "_written": written,
     }
 

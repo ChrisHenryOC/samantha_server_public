@@ -1,0 +1,18 @@
+{
+  "fixture_id": "HC-F03",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-HCF03, Synthetic",
+    "age": 34,
+    "sex": "F",
+    "specimen_type": "core_biopsy",
+    "anatomic_site": "left breast",
+    "fixative": "alcohol",
+    "fixation_time_hours": 8,
+    "ordered_tests": [
+      "HER2"
+    ],
+    "priority": "routine",
+    "billing_info_present": true
+  }
+}

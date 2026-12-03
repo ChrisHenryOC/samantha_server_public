@@ -1,0 +1,20 @@
+{
+  "fixture_id": "DW-F04",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWF04, Synthetic",
+    "age": 25,
+    "sex": "F",
+    "specimen_type": "resection",
+    "anatomic_site": "right breast, 2 o'clock",
+    "fixative": "alcohol",
+    "fixation_time_hours": 6,
+    "ordered_tests": [
+      "PR",
+      "Ki-67"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "decalcified": true
+  }
+}

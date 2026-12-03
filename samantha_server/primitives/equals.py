@@ -5,7 +5,7 @@ from typing import Any
 from pydantic import BaseModel, PrivateAttr, model_validator
 
 from samantha_server.canonicalization import canonicalize
-from samantha_server.models import SpecimenContext
+from samantha_server.models import FieldSource
 from samantha_server.primitives._cache import set_cached
 from samantha_server.primitives.trace import PrimitiveTrace
 
@@ -31,7 +31,7 @@ class Equals(BaseModel, frozen=True):
             set_cached(self, "_canonical_value", canonicalize(self.field, self.value).canonical)
         return self
 
-    def evaluate(self, ctx: SpecimenContext) -> bool:
+    def evaluate(self, ctx: FieldSource) -> bool:
         actual = ctx.field(self.field)
         if actual is None:
             return self.value is None
@@ -39,7 +39,7 @@ class Equals(BaseModel, frozen=True):
             return canonicalize(self.field, actual).canonical == self._canonical_value
         return bool(actual == self.value)
 
-    def trace(self, ctx: SpecimenContext) -> PrimitiveTrace:
+    def trace(self, ctx: FieldSource) -> PrimitiveTrace:
         actual = ctx.field(self.field)
         return PrimitiveTrace(
             primitive="Equals",

@@ -42,10 +42,10 @@ The canonical flags:
   receipts go to a per-model file (`<stem>-<safe_model_id><suffix>`) so chart
   consumers can demux without relying on Langfuse trace ids.
 
-For the default deterministic gate only (no LLM required):
+For the deterministic categories only (no LLM required; without the filter, any LLM-path scenario in the corpus builds an LLM client):
 
 ```bash
-uv run python -m samantha_server.scenarios.replay tests/fixtures/scenarios/
+uv run python -m samantha_server.scenarios.replay tests/fixtures/scenarios/ --include-category=rule_coverage,multi_rule,accumulated_state
 ```
 
 It exits 0 if `included_accuracy >= 99.5%`, else exits 1.
@@ -66,13 +66,15 @@ The harness reports:
 
 | Metric | Target |
 |---|---|
-| Included accuracy (`rule_coverage` + `multi_rule` + `accumulated_state`) | ≥99.5% |
-| Deterministic path (no LLM calls) | guaranteed by design |
+| Included accuracy (`rule_coverage` + `multi_rule` + `accumulated_state` + `query` + `unknown_input` + `hallucination`) | ≥99.5% |
+| Deterministic categories (no LLM calls) | guaranteed by design |
 
 Any included-accuracy breach is a regression. The harness exits 1 and prints
 the per-scenario mismatches verbatim. Do not merge if the gate fails.
 
 ## 5. SKIPLIST
+
+**Reference only.** This command runs the replay and reports; it never edits `tests/fixtures/scenarios/.skiplist.json`, `docs/todo.md`, or GitHub issues. Report a failing scenario as a regression. Skiplisting one is the owner's decision, made outside this command, because a skipped scenario stops counting toward the gate.
 
 Some scenarios are intentionally excluded from the accuracy gate via
 `tests/fixtures/scenarios/.skiplist.json`. This is appropriate when a scenario
@@ -85,15 +87,17 @@ tracking issue URLs.
 **How to add an entry**:
 
 1. Create or find a GitHub issue that describes the underlying problem.
-   If you create a new issue, also add a row to the Follow-ups table in
-   `docs/project/implementation-todo.md` with the new `GH-<N>` ID, `Open`
-   status, the description, source `Replay corpus audit`, and any
-   currently-open blocking issues in `Depends on`. Insert in
-   execution-readiness order among the Open rows. Read
-   [`docs/project/implementation-todo-schema.md`](../../docs/project/implementation-todo-schema.md)
-   first if you're unsure what goes in each column or what the em-dash
-   sentinel means. Run
-   `markdownlint-cli2 --fix "docs/project/implementation-todo.md"` and stage
+   Put the source (`Replay corpus audit`) and any `Depends on GH-<N>`
+   line in the **issue body**, which is where the queue scripts read
+   dependencies from. If you create a new issue, also add a row to
+   [`docs/todo.md`](../../docs/todo.md): `GH-<N>`, `Open`, the issue
+   title, the still-open blockers (or `—`), and a free-text `blocked`
+   reason (or `—`). Insert in execution-readiness order; row order *is*
+   the implementation order. Every id in `depends on` must itself have a
+   row (`tests/harness/test_todo_file.py::test_never_depends_on_an_issue_it_does_not_track`
+   enforces it, and the pre-commit hook rejects the commit otherwise): add
+   the blocker's row too, or leave the cell `—` and let the issue body
+   carry it. `CLAUDE.md` § "The work queue" has the column rules. Stage
    the change in the same commit as the `.skiplist.json` update.
 2. Add the scenario ID and the issue URL to `.skiplist.json`:
    ```json

@@ -1,0 +1,20 @@
+{
+  "fixture_id": "DW-S19",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWS19, Synthetic",
+    "age": 69,
+    "sex": "F",
+    "specimen_type": "excision",
+    "anatomic_site": "left breast",
+    "fixative": "alcohol",
+    "fixation_time_hours": 0.5,
+    "ordered_tests": [
+      "PR",
+      "Ki-67"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "decalcified": true
+  }
+}

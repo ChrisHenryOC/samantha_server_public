@@ -32,12 +32,11 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Mapping
-from typing import Annotated, Final, Literal
+from collections.abc import Iterable, Mapping
+from typing import Any, Final, Literal
 from xml.sax.saxutils import escape as saxutils_escape
 
 from opentelemetry import trace as _otel_trace
-from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic import ValidationError as PydanticValidationError
 
 from samantha_server import config
@@ -53,16 +52,26 @@ from samantha_server.engine.decision import (
 )
 from samantha_server.errors import LLMClientError, PHIBoundaryError
 from samantha_server.llm import phi as _phi
-from samantha_server.llm.client import ChatMessage, LLMClient
+from samantha_server.llm.client import ChatMessage, LLMClient, LLMResponse
 from samantha_server.llm.phi import SafeContext, phi_safe
 from samantha_server.llm.preflight import PreflightMissing
 from samantha_server.llm.schemas import (
-    QUERY_RESPONSE_V1_JSON_SCHEMA,
+    QUERY_RESPONSE_V2_JSON_SCHEMA,
     SPECIMEN_REVIEW_RESPONSE_V1_JSON_SCHEMA,
-    QueryResponseV1,
+    AnswerType,
+    FreeAnswer,
+    QueryOperation,
+    QueryResponseV2,
     SpecimenReviewResponseV1,
 )
 from samantha_server.models.context import SpecimenContext
+from samantha_server.models.order_projection import OrderProjection
+from samantha_server.models.query_operations import (
+    CannotAnswer,
+    ListOrders,
+    OrderStatus,
+    RankOrders,
+)
 from samantha_server.models.roles import UserRole, parse_user_role
 from samantha_server.observability.counters import CounterRegistry
 from samantha_server.observability.otel import (
@@ -70,6 +79,8 @@ from samantha_server.observability.otel import (
     llm_complete_with_span,
     set_span_attribute,
 )
+from samantha_server.rules.order_sort import priority_sorted
+from samantha_server.rules.query_executor import CatalogEntry, QueryExecutorError, execute
 from samantha_server.skills.loader import SkillLoaderError, SkillSpec
 from samantha_server.skills.loader import load as load_skill
 
@@ -111,6 +122,18 @@ def _render_query_block(query_text: str) -> str:
 # Disposition class and parse_disposition() deleted (hard cutover).
 # The specimen-review path now always uses _handle_pending_llm_review_json() which
 # parses SpecimenReviewResponseV1 JSON. There is no free-text fallback.
+
+
+def _engine_provenance(response: LLMResponse) -> dict[str, Any]:
+    """The engine and profile provenance a response carries onto its trace."""
+    return {
+        "engine_name": response.engine_name,
+        "engine_version": response.engine_version,
+        "grammar_enforced": response.grammar_enforced,
+        "chat_template_kwargs": response.chat_template_kwargs,
+        "json_schema_digest": response.json_schema_digest,
+        "profile_version": response.profile_version,
+    }
 
 
 def _sha256_hex(value: str) -> str:
@@ -164,16 +187,20 @@ def _strip_markdown_fences(text: str) -> str:
     return content
 
 
-def _canonical_response_hash(model: QueryResponseV1 | SpecimenReviewResponseV1) -> str:
+def _canonical_json(value: object) -> str:
+    """Compact, key-sorted JSON: the canonical form every receipt hash and field uses."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _canonical_response_hash(model: QueryResponseV2 | SpecimenReviewResponseV1) -> str:
     """Return sha256 hex of the canonical JSON of a parsed structured response model.
 
     Canonical form: json.dumps(model.model_dump(), sort_keys=True, separators=(",",":")).
     This is the response_text_hash stored in the trace on successful parse.
-    Used by both the clinical-query path (QueryResponseV1) and the specimen-review
+    Used by both the clinical-query path (QueryResponseV2) and the specimen-review
     path (SpecimenReviewResponseV1).
     """
-    canonical = json.dumps(model.model_dump(), sort_keys=True, separators=(",", ":"))
-    return _sha256_hex(canonical)
+    return _sha256_hex(_canonical_json(model.model_dump()))
 
 
 # ---------------------------------------------------------------------------
@@ -181,96 +208,42 @@ def _canonical_response_hash(model: QueryResponseV1 | SpecimenReviewResponseV1) 
 # ---------------------------------------------------------------------------
 
 
-class LLMOrderBlock(BaseModel, frozen=True):
-    """Canonical, frozen, length-bounded projection of one order for the prompt.
+class _CoercedOrders(tuple[OrderProjection, ...]):
+    """The order-id-sorted orders from ``_coerce_orders``, plus how many items it skipped."""
 
-    Review notes:
-    - Frozen Pydantic model (replaces `tuple[Mapping[str, object], ...]`):
-      caller-supplied dicts are validated at construction; missing required
-      keys raise loudly, oversized strings are rejected, and unknown keys
-      are dropped (extra="ignore").
-    - `flags` is normalized to a sorted tuple so set/frozenset inputs are
-      JSON-serializable and produce the same canonical form regardless of
-      iteration order (review M-3, M-4).
-    - String-field length caps mirror `FIELD_MAX_LENGTHS` from
-      `models.context` (M-7).
+    skipped: int
 
-    `fixation_time_hours` and `ordered_tests` were added so the
-    `<orders>` prompt block carries the fields QR-023 needs (HER2 fixation
-    timing). Their bounds are NOT sourced from `FIELD_MAX_LENGTHS`:
-
-    - `fixation_time_hours` is bounded `[0, 200]` h. The clinical operating
-      range for HER2 IHC is `[6, 72]` h per `samantha_server/rules/specs/
-      ACC-006.yaml`; the `le=200` ceiling is a defensive data-quality guard
-      at the LLM-prompt boundary against malformed LIS payloads (e.g., a
-      day-vs-hour unit mix-up). The bound is intentionally wider than the
-      clinical range so a legitimate long-fixation outlier (e.g., a
-      weekend-soaked specimen at 96-120 h) is still surfaced to the LLM
-      rather than silently dropped by `_coerce_orders`.
-    - `ordered_tests` is a tuple of strings, capped at 50 items and 100
-      chars per item — sized for IHC panel listings (real-world max is
-      ~30 markers) with headroom.
-
-    PHI classification: `order_id` and `created_at` on this payload are
-    **not** PHI in this project's domain — they are synthetic LIS
-    identifiers and operational timestamps, not patient identifiers. Do
-    not conflate with the per-event `Order.order_id` surface in
-    `phi.py`'s `_ORDER_PASS_THROUGH`, which is a separate (verbatim port
-    from samantha-public) field with different provenance. (Per that
-    per-event `order_id` is now a pass-through too, not hashed.) `ordered_tests`
-    (e.g., "ER", "PR", "HER2 IHC") names panel components — also not PHI.
-    """
-
-    order_id: str = Field(min_length=1, max_length=100)
-    current_state: str | None = Field(default=None, max_length=50)
-    specimen_type: str | None = Field(default=None, max_length=100)
-    anatomic_site: str | None = Field(default=None, max_length=100)
-    priority: str | None = Field(default=None, max_length=20)
-    flags: tuple[str, ...] = ()
-    created_at: str | None = Field(default=None, max_length=40)
-    fixation_time_hours: float | None = Field(default=None, ge=0, le=200)
-    ordered_tests: Annotated[
-        tuple[Annotated[str, Field(max_length=100)], ...], Field(max_length=50)
-    ] = ()
-
-    model_config = ConfigDict(extra="ignore")
-
-    @field_validator("flags", mode="before")
-    @classmethod
-    def _normalize_flags(cls, value: object) -> tuple[str, ...]:
-        """Coerce list/tuple/set/frozenset of strings to a sorted tuple.
-
-        Without this, a `set` value reaches `json.dumps` and raises
-        TypeError, breaking the handler's "never raises" contract.
-        """
-        if value is None:
-            return ()
-        if isinstance(value, (list, tuple, set, frozenset)):
-            return tuple(sorted(str(x) for x in value))
-        raise ValueError(f"flags must be a list/tuple/set; got {type(value).__name__}")
+    def __new__(cls, orders: Iterable[OrderProjection], skipped: int) -> _CoercedOrders:
+        self = super().__new__(cls, orders)
+        self.skipped = skipped
+        return self
 
 
-def _coerce_orders(raw: object) -> tuple[LLMOrderBlock, ...]:
+def _coerce_orders(raw: object) -> _CoercedOrders:
     """Validate and canonicalize an `event_data['orders']` payload.
 
-    Returns a tuple of LLMOrderBlock sorted by `order_id`. Invalid items
+    Returns a tuple of OrderProjection sorted by `order_id`. Invalid items
     (non-Mapping, missing required `order_id`, oversized fields) are skipped
     individually with a WARNING log so a JSON-schema mismatch surfaces in
     logs instead of silently producing an all-null prompt block (review
-    M-5, M-6).
+    M-5, M-6). The count of skipped items is on the result's ``skipped``
+    attribute: a list/rank operation over a payload with any skipped item
+    would silently omit it, so the operation path refuses (design D11).
 
     Top-level non-list/tuple values (a bare dict, a string) collapse to ()
-    with a WARNING — the caller payload was malformed.
+    with a WARNING — the caller payload was malformed. The dropped payload
+    counts as one skipped item, so the operation path refuses it too.
     """
     if raw is None:
-        return ()
+        return _CoercedOrders((), 0)
     if not isinstance(raw, (list, tuple)):
         _logger.warning(
             "event_data['orders'] is not a list/tuple (type=%s); ignoring orders payload",
             type(raw).__name__,
         )
-        return ()
-    blocks: list[LLMOrderBlock] = []
+        return _CoercedOrders((), 1)
+    blocks: list[OrderProjection] = []
+    skipped = 0
     for index, item in enumerate(raw):
         if not isinstance(item, Mapping):
             _logger.warning(
@@ -278,20 +251,43 @@ def _coerce_orders(raw: object) -> tuple[LLMOrderBlock, ...]:
                 index,
                 type(item).__name__,
             )
+            skipped += 1
             continue
         try:
-            blocks.append(LLMOrderBlock.model_validate(item))
+            blocks.append(OrderProjection.model_validate(item))
         except PydanticValidationError as exc:
             _logger.warning(
                 "event_data['orders'][%d] failed validation; skipping: %s",
                 index,
                 exc.errors(include_url=False, include_input=False),
             )
+            skipped += 1
     blocks.sort(key=lambda b: b.order_id)
-    return tuple(blocks)
+    return _CoercedOrders(blocks, skipped)
 
 
-def _orders_canonical_json(orders: tuple[LLMOrderBlock, ...]) -> str:
+def _derive_answer(
+    operation: QueryOperation, executed_ids: tuple[str, ...]
+) -> tuple[AnswerType, tuple[str, ...]]:
+    """D9: the answer_type and order_ids for an operation, by a fixed table.
+
+    ``executed_ids`` is the executor's result. Every row but ``free_answer``
+    takes its ids from it (``cannot_answer`` has none), never from the model.
+    """
+    match operation:
+        case ListOrders():
+            return ("order_list" if executed_ids else "no_orders"), executed_ids
+        case RankOrders():
+            return ("prioritized_list" if executed_ids else "no_orders"), executed_ids
+        case OrderStatus():
+            return "order_status", executed_ids
+        case CannotAnswer():
+            return "uncertain", ()
+        case FreeAnswer():
+            return operation.answer_type, operation.order_ids
+
+
+def _orders_canonical_json(orders: tuple[OrderProjection, ...]) -> str:
     """Deterministic JSON encoding of an order tuple (review M-1, M-2).
 
     The encoding is a function of the *input list order*: keys within each
@@ -308,7 +304,7 @@ def _orders_canonical_json(orders: tuple[LLMOrderBlock, ...]) -> str:
       hash.
 
     - **Prompt path** — input is the LIS-priority-sorted tuple
-      from ``_orders_priority_sorted(canonical_orders)``. The resulting
+      from ``priority_sorted(canonical_orders)``. The resulting
       JSON is rendered verbatim into the prompt's ``<orders>`` block so
       the LLM sees orders pre-sorted the way a real LIS query would emit
       them.
@@ -332,56 +328,6 @@ def _orders_canonical_json(orders: tuple[LLMOrderBlock, ...]) -> str:
         [b.model_dump() for b in orders],
         sort_keys=True,
         separators=(",", ":"),
-    )
-
-
-# Priority-rank map for the LIS-style sort used by the prompt's
-# `<orders>` block. Mirrors the 3-key sort documented in
-# `samantha_server/skills/specs/query_routing/SKILL.md` § prioritized_list:
-# key 1 (priority DESC), key 2 (flags-present DESC), key 3 (created_at ASC).
-# Values: higher number = higher precedence in the sort. Unknown priority
-# strings (including the None case for missing fields) get rank 0, sorting
-# below the explicit-priority orders.
-_PRIORITY_RANK: Final[dict[str, int]] = {
-    "rush": 2,
-    "routine": 1,
-}
-
-
-def _orders_priority_sorted(
-    orders: tuple[LLMOrderBlock, ...],
-) -> tuple[LLMOrderBlock, ...]:
-    """Re-sort orders by LIS-style 3-key priority for the prompt's `<orders>` block.
-
-    Sort keys (mirrors the SKILL.md `### prioritized_list` § specification):
-
-    1. **Priority DESC**: rush > routine > unknown (None). Higher tier first.
-    2. **Flags-present DESC**: any non-empty `flags` tuple > empty tuple.
-       Flagged orders surface first within their priority tier.
-    3. **Created-at ASC**: older `created_at` first. Lexicographic on
-       ISO-8601 strings (older string compares as "less", which sorts first
-       under ascending order — correct for "oldest first").
-
-     background: cross-model failures on QR-020 / QR-021 (every non-
-    Gemma candidate in the 2026-05-15 model retest failed these sequence-
-    ordering queries) traced back to the corpus testing the LLM at
-    SQL-equivalent ORDER BY + LIMIT work that a real LIS would do server-
-    side. Pre-sorting at scaffolding time matches production semantics:
-    the LLM walks the pre-sorted block top-down and applies the query's
-    state filter / top-N cutoff, but does not re-sort.
-
-    The function preserves the input length and content; only the order
-    of the tuple changes.
-    """
-    return tuple(
-        sorted(
-            orders,
-            key=lambda o: (
-                -_PRIORITY_RANK.get(o.priority or "", 0),
-                -1 if o.flags else 0,
-                o.created_at or "",
-            ),
-        )
     )
 
 
@@ -419,7 +365,7 @@ def build_query_prompt(
         Pre-canonicalized JSON encoding of the orders payload, **rendered
         verbatim into the prompt's `<orders>` block**. Empty string omits
         the block. This is the LIS-priority-sorted encoding
-        (`_orders_canonical_json(_orders_priority_sorted(...))`), NOT the
+        (`_orders_canonical_json(priority_sorted(...))`), NOT the
         canonical-(order_id) JSON used to derive the receipt's
         ``database_state_hash``. The two encodings derive from the same
         order set but apply different list orderings — see
@@ -487,6 +433,7 @@ def handle_clinical_query(
     *,
     prompt_timestamp: str | None = None,
     counters: CounterRegistry | None = None,
+    rule_failed_catalog: Mapping[str, CatalogEntry] | None = None,
 ) -> EngineDecision:
     """Handle a clinical_query event via the LLM path.
 
@@ -520,6 +467,10 @@ def handle_clinical_query(
         Optional CounterRegistry. When provided,
         ``counters.user_role_coercion_failures`` is incremented on
         invalid user_role values (PR243 review S4).
+    rule_failed_catalog:
+        The startup-built ``rule_failed`` catalog (design D5). ``None`` makes
+        ``rule_failed`` unavailable: an operation naming one is refused as
+        STAGE_PRE_INVALID_OPERATION, never run with the filter dropped.
 
     Returns
     -------
@@ -548,9 +499,9 @@ def handle_clinical_query(
     #   1. Local-LLM topology (no third-party hosted inference).
     #   2. Self-hosted Langfuse (or any tracing/OTel sink) inside the trust and
     #      compliance boundary — no external SaaS that would receive the raw query.
-    # The prompt (including verbatim clinical query text) is stamped to
-    # Langfuse BY DEFAULT. Precondition #3 (SAMANTHA_STAMP_PROMPT defaults to off)
-    # no longer holds; it has been removed as a guard. The sole PHI guard is the
+    # Prompt stamping defaults ON, so the prompt (including verbatim
+    # clinical query text) is stamped to Langfuse by default. The former
+    # off-by-default precondition (#3) was removed as a guard. The sole PHI guard is the
     # self-hosted Langfuse topology (precondition #2 above). To disable stamping,
     # set SAMANTHA_STAMP_PROMPT=0/false/no/off. `_render_query_block` only
     # XML-escapes for fence-breakout defense and does NOT perform PHI scanning or
@@ -616,7 +567,7 @@ def handle_clinical_query(
     # divergence is intentional; see `_orders_canonical_json` docstring
     # for the audit-recovery contract.
     # The order_id and created_at fields are NOT PHI in this project's
-    # domain (per LLMOrderBlock docstring); they reach the prompt verbatim
+    # domain (per OrderProjection docstring); they reach the prompt verbatim
     # by design.
     canonical_orders = _coerce_orders(ctx.event.event_data.get("orders"))
     if canonical_orders:
@@ -624,7 +575,7 @@ def handle_clinical_query(
         canonical_json = _orders_canonical_json(canonical_orders)
         database_state_hash = _phi._hmac_hex(canonical_json.encode())
         # Prompt side: LIS-priority-sorted encoding.
-        prompt_orders_json = _orders_canonical_json(_orders_priority_sorted(canonical_orders))
+        prompt_orders_json = _orders_canonical_json(priority_sorted(canonical_orders))
     else:
         prompt_orders_json = ""
         database_state_hash = ""
@@ -643,6 +594,8 @@ def handle_clinical_query(
             llm_client=llm_client,
             skill_body=skill_body,
             orders_json=prompt_orders_json,
+            orders=canonical_orders,
+            rule_failed_catalog=rule_failed_catalog,
             event_hash=event_hash,
             query_text_hash=query_text_hash,
             query_text=query_text,
@@ -703,6 +656,7 @@ def handle_clinical_query(
                 prompt_timestamp_hash=prompt_timestamp_hash,
                 user_role=user_role,
                 user_role_coercion_failure=user_role_coercion_failure,
+                **_engine_provenance(response),
             ),
         ),
     )
@@ -765,6 +719,8 @@ def _handle_clinical_query_json(
     llm_client: LLMClient,
     skill_body: str,
     orders_json: str,
+    orders: _CoercedOrders,
+    rule_failed_catalog: Mapping[str, CatalogEntry] | None,
     event_hash: str,
     query_text_hash: str,
     query_text: str,
@@ -779,9 +735,14 @@ def _handle_clinical_query_json(
     """JSON-mode branch for handle_clinical_query.
 
     Calls complete_json() with temperature=0.0. Defensively strips markdown
-    fences. Parses the response as QueryResponseV1. On parse failure, returns
+    fences. Parses the response as QueryResponseV2. On parse failure, returns
     a STAGE_PRE_UNPARSEABLE refusal so the receipt records the
     failure honestly — mirrors the specimen-review parse-failure path.
+
+    The response carries a typed operation. list_orders, rank_orders
+    and order_status run through the deterministic executor over ``orders``;
+    the order ids and answer_type come from it and the D9 table, never from the
+    model. cannot_answer and free_answer never reach the executor.
     """
     messages = _build_query_messages(
         skill_body,
@@ -795,8 +756,8 @@ def _handle_clinical_query_json(
         response = llm_complete_json_with_span(
             llm_client,
             messages,
-            schema=QUERY_RESPONSE_V1_JSON_SCHEMA,
-            schema_name="QueryResponseV1",
+            schema=QUERY_RESPONSE_V2_JSON_SCHEMA,
+            schema_name="QueryResponseV2",
             temperature=0.0,
         )
     except LLMClientError as exc:
@@ -816,12 +777,25 @@ def _handle_clinical_query_json(
             underlying_error_type=_llm_error_literal(exc),
         )
 
+    def refuse(reason: str, outcome: str) -> EngineDecision:
+        return _make_refusal_decision(
+            reason,
+            outcome,
+            event_hash=event_hash,
+            current_state=ctx.current_state,
+            latency_us=response.latency_us,
+        )
+
+    invalid = _response_validity_refusal(response)
+    if invalid is not None:
+        return refuse(*invalid)
+
     raw_text = response.text
     stripped = _strip_markdown_fences(raw_text)
 
     # Attempt parse — defensive: model may produce non-JSON or schema-violating output.
     try:
-        parsed = QueryResponseV1.model_validate_json(stripped)
+        parsed = QueryResponseV2.model_validate_json(stripped)
     except PydanticValidationError as exc:
         # Pydantic v2 model_validate_json wraps json.JSONDecodeError in ValidationError
         # with error type "json_invalid". Distinguish the two failure modes for the
@@ -842,13 +816,62 @@ def _handle_clinical_query_json(
         # hash is carried: RefusalTrace deliberately stores no response-derived
         # fields (an earlier draft computed a raw-text hash here
         # that was never forwarded into the receipt).
-        return _make_refusal_decision(
-            "STAGE_PRE_UNPARSEABLE",
-            "refused_unparseable_response",
-            event_hash=event_hash,
-            current_state=ctx.current_state,
-            latency_us=response.latency_us,
-        )
+        return refuse("STAGE_PRE_UNPARSEABLE", "refused_unparseable_response")
+
+    operation = parsed.operation
+    # An order_list answer that lists nothing is the model failing
+    # to say no_orders, not an answer.
+    if (
+        isinstance(operation, FreeAnswer)
+        and operation.answer_type == "order_list"
+        and not operation.order_ids
+    ):
+        _logger.warning("free_answer order_list has no order_ids; refusing as an empty answer.")
+        return refuse("STAGE_PRE_EMPTY_ANSWER", "refused_empty_answer")
+    # A free_answer may only name orders that are in the request. An id
+    # that may belong to a skipped order is not in `orders`, so it is refused too
+    # (D11, fail closed). Only the count is logged, never the ids.
+    if isinstance(operation, FreeAnswer):
+        unknown_count = len(set(operation.order_ids) - {order.order_id for order in orders})
+        if unknown_count:
+            _logger.warning(
+                "free_answer names %d unknown order id(s); refusing the answer.", unknown_count
+            )
+            return refuse("STAGE_PRE_UNKNOWN_ORDER", "refused_unknown_order")
+    executed_ids: tuple[str, ...] = ()
+    spec_hashes: tuple[tuple[str, str], ...] = ()
+    state_ignored = False
+    if isinstance(operation, (ListOrders, RankOrders, OrderStatus)):
+        catalog = rule_failed_catalog or {}
+        # D5: never run an operation with its rule_failed filter silently dropped.
+        rule_failed = None if isinstance(operation, OrderStatus) else operation.where.rule_failed
+        if rule_failed is not None and rule_failed not in catalog:
+            _logger.warning(
+                "rule_failed %r is not in the catalog; refusing the operation.", rule_failed
+            )
+            return refuse("STAGE_PRE_INVALID_OPERATION", "refused_invalid_operation")
+        # D11: a skipped item would be a silent omission from a list or ranking.
+        if orders.skipped and not isinstance(operation, OrderStatus):
+            _logger.warning(
+                "skipped_orders=%d; refusing a %s over an incomplete orders payload.",
+                orders.skipped,
+                operation.op,
+            )
+            return refuse("STAGE_PRE_EXECUTOR_ERROR", "refused_executor_error")
+        try:
+            result = execute(operation, orders, catalog)
+        except QueryExecutorError as exc:
+            _logger.warning("Query executor refused the operation: code=%s", exc.code)
+            return refuse("STAGE_PRE_EXECUTOR_ERROR", "refused_executor_error")
+        executed_ids, spec_hashes = result.order_ids, result.spec_hashes
+        state_ignored = result.state_ignored
+        if state_ignored and not isinstance(operation, OrderStatus):
+            _logger.warning(
+                "%s: where.state ignored because state_class=%s was set.",
+                operation.op,
+                operation.where.state_class,
+            )
+    answer_type, order_ids = _derive_answer(operation, executed_ids)
 
     return EngineDecision(
         applied_rule_id=None,
@@ -870,10 +893,17 @@ def _handle_clinical_query_json(
                 response_text_hash=_canonical_response_hash(parsed),
                 database_state_hash=database_state_hash,
                 prompt_timestamp_hash=prompt_timestamp_hash,
-                parsed_order_ids=parsed.order_ids,
-                parsed_answer_type=parsed.answer_type,
+                parsed_order_ids=order_ids,
+                parsed_answer_type=answer_type,
+                operation=operation.op,
+                # free_answer's caveats is model free text, so it stays out of the
+                # signed receipt; response_text_hash covers it (D13: no PHI in args).
+                operation_args=_canonical_json(operation.model_dump(exclude={"op", "caveats"})),
+                operation_spec_hashes=spec_hashes,
+                operation_state_ignored=state_ignored,
                 user_role=user_role,
                 user_role_coercion_failure=user_role_coercion_failure,
+                **_engine_provenance(response),
             ),
         ),
     )
@@ -1022,7 +1052,9 @@ def _handle_pending_llm_review_json(
     receipt-emission invariant.)
 
     Calls complete_json() with temperature=0.0. Defensively strips markdown fences.
-    Parses the response as SpecimenReviewResponseV1. On parse failure, returns a
+    Before parsing, a truncated response (STAGE_PRE_TRUNCATED) or an unenforced
+    grammar (STAGE_PRE_GRAMMAR_UNENFORCED) is refused. Parses the
+    response as SpecimenReviewResponseV1. On parse failure, returns a
     STAGE_PRE_UNPARSEABLE refusal (hard cutover: no fallback to line-scan).
     """
     messages = _build_specimen_review_messages(
@@ -1057,6 +1089,22 @@ def _handle_pending_llm_review_json(
             order_id=ctx.order.order_id,
         )
 
+    def refuse(reason: str, outcome: str) -> EngineDecision:
+        return _make_refusal_decision(
+            reason,
+            outcome,
+            event_hash=event_hash,
+            current_state=ctx.current_state,
+            latency_us=response.latency_us,
+            order_id=ctx.order.order_id,
+        )
+
+    # The clinical-query checks apply here too, since a
+    # truncated or unenforced-grammar body can still parse as a disposition.
+    invalid = _response_validity_refusal(response)
+    if invalid is not None:
+        return refuse(*invalid)
+
     raw_text = response.text
     stripped = _strip_markdown_fences(raw_text)
 
@@ -1075,14 +1123,7 @@ def _handle_pending_llm_review_json(
         _logger.warning("JSON parse failure in specimen review handler: %s", parse_failure)
         _logger.debug("JSON parse failure parsed fragment (first 120 chars): %r", stripped[:120])
         set_span_attribute(_otel_trace.get_current_span(), "gen_ai.parse_failure", parse_failure)
-        return _make_refusal_decision(
-            "STAGE_PRE_UNPARSEABLE",
-            "refused_unparseable_response",
-            event_hash=event_hash,
-            current_state=ctx.current_state,
-            latency_us=response.latency_us,
-            order_id=ctx.order.order_id,
-        )
+        return refuse("STAGE_PRE_UNPARSEABLE", "refused_unparseable_response")
 
     # Map past-tense disposition to the verb form used in LLMReviewTrace.
     parsed_disposition = _DISPOSITION_TO_TRACE_VERB[parsed.disposition]
@@ -1114,6 +1155,7 @@ def _handle_pending_llm_review_json(
                 disposition=parsed_disposition,
                 parsed_disposition=parsed_disposition,
                 parse_failure=None,
+                **_engine_provenance(response),
             ),
         ),
     )
@@ -1144,6 +1186,22 @@ def _llm_error_literal(
             "_LLM_ERROR_NAMES together."
         )
     return name  # type: ignore[return-value]  # narrowed by guard above
+
+
+def _response_validity_refusal(response: LLMResponse) -> tuple[str, str] | None:
+    """Return the (reason, outcome) refusal for an unusable response, else None.
+
+    A cut-off body or an unenforced grammar is unusable even when
+    it happens to parse, so callers check this before parsing. Truncation is
+    checked first. ``None`` and ``True`` grammar_enforced do not refuse.
+    """
+    if response.finish_reason == "length":
+        _logger.warning("Response truncated at the token limit; refusing to answer.")
+        return ("STAGE_PRE_TRUNCATED", "refused_truncated_response")
+    if response.grammar_enforced is False:
+        _logger.warning("Grammar was not enforced for the response; refusing to answer.")
+        return ("STAGE_PRE_GRAMMAR_UNENFORCED", "refused_grammar_unenforced")
+    return None
 
 
 def _make_refusal_decision(
@@ -1223,6 +1281,8 @@ def handle_pending_llm_review(
     - Disposition rejected → next_state="DO_NOT_PROCESS", outcome="rejected_llm_review"
     - Disposition escalated → next_state="PENDING_HUMAN_REVIEW", outcome="escalated_llm_review"
     - JSON parse failure → RefusalTrace with STAGE_PRE_UNPARSEABLE
+    - finish_reason "length" → RefusalTrace with STAGE_PRE_TRUNCATED
+    - grammar_enforced False → RefusalTrace with STAGE_PRE_GRAMMAR_UNENFORCED
 
     Does NOT call evaluate(). applied_rule_id is always None.
     Receipt emission is the caller's (router's) responsibility.
@@ -1232,6 +1292,8 @@ def handle_pending_llm_review(
     - LLMClientError (and subclasses) → RefusalTrace(STAGE_PRE_LLM_UNAVAILABLE)
     - PHIBoundaryError → RefusalTrace(STAGE_PRE_PHI_BOUNDARY)
     - JSON parse failure → RefusalTrace(STAGE_PRE_UNPARSEABLE)
+    - Truncated response → RefusalTrace(STAGE_PRE_TRUNCATED)
+    - Unenforced grammar → RefusalTrace(STAGE_PRE_GRAMMAR_UNENFORCED)
     """
     event_hash = compute_event_input_hash(ctx)
 

@@ -1,0 +1,19 @@
+{
+  "fixture_id": "PS-S06",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS06, Synthetic",
+    "age": 64,
+    "sex": "F",
+    "specimen_type": " PAP_SMEAR ",
+    "anatomic_site": "right breast, retroareolar",
+    "fixative": "alcohol",
+    "fixation_time_hours": 48.0,
+    "ordered_tests": [
+      "H&E",
+      "HER2"
+    ],
+    "priority": "routine",
+    "billing_info_present": true
+  }
+}

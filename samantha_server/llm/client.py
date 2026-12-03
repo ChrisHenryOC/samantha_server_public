@@ -52,6 +52,27 @@ class LLMResponse(BaseModel, frozen=True):
     # Populated from choices[0].finish_reason on the wire; None when
     # the backend does not emit the field (legacy oMLX, MLXClient).
     finish_reason: FinishReason | None = None
+    # True when oMLX honored response_format with grammar
+    # enforcement, False when it fell back to prompt injection (signalled by
+    # an HTTP Warning header). None when no grammar was requested or the
+    # backend cannot report it (OMLXClient.complete(), MLXClient, stubs), and
+    # also when no Warning header arrived but the oMLX engine version is
+    # unknown (failed /openapi.json probe), since absence then proves nothing.
+    grammar_enforced: bool | None = None
+    # Engine provenance, copied by the handlers onto QueryTrace and
+    # LLMReviewTrace. "unknown" when the backend cannot report it (non-oMLX
+    # clients, stubs, a failed oMLX /openapi.json probe); never invented.
+    engine_name: str = "unknown"
+    engine_version: str = "unknown"
+    # The chat_template_kwargs dict actually sent on the wire; None
+    # when the request omitted it or the backend has no such concept.
+    chat_template_kwargs: dict[str, Any] | None = None
+    # Sha256 hex of the canonical JSON of the schema sent as
+    # response_format; None when no schema was requested.
+    json_schema_digest: str | None = None
+    # Version of the model profile the request used; None when the
+    # model is unprofiled or the backend has no profiles (MLXClient, stubs).
+    profile_version: int | None = None
 
     @field_validator("finish_reason", mode="before")
     @classmethod
@@ -132,7 +153,7 @@ class LLMClient(Protocol):
             a module-level constant; the implementation may pass the dict directly
             to the wire, so mutation after the call is not safe.
         schema_name:
-            A short identifier for the schema (e.g. "QueryResponseV1"). Used
+            A short identifier for the schema (e.g. "QueryResponseV2"). Used
             in the ``response_format.json_schema.name`` field.
         max_tokens:
             Override for the maximum output tokens. None uses config.LLM_MAX_TOKENS.

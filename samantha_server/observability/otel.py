@@ -21,19 +21,24 @@ PHI boundary (G18 + Step 8)
 require an allowlist update *plus* an explicit no-PHI assessment in
 the same PR.
 
-``gen_ai.completion`` is unconditionally allowed. The
-lab-host deployment topology (local LLM + self-hosted Langfuse)
-permits LLM completions on spans for operator diagnostics. Production
-deployments outside the lab-host topology must revisit before
-allowing cloud LLM or cloud Langfuse.
+``gen_ai.completion`` and ``gen_ai.prompt`` are both
+stamped by default, so prompt text (including verbatim clinical query
+text) and completion text reach Langfuse. Each has its own default-on
+switch: ``SAMANTHA_STAMP_PROMPT`` and ``SAMANTHA_STAMP_COMPLETION``,
+disabled by an explicit falsy value (``"0"``, ``"false"``, ``"no"``, or
+``"off"``). Hashes of each live in the signed receipt regardless of
+whether the full text appears on the span.
 
-``gen_ai.prompt`` is stamped by default. The prompt,
-including verbatim clinical query text, reaches Langfuse unless
-``SAMANTHA_STAMP_PROMPT`` is explicitly set to a falsy value
-(``"0"``, ``"false"``, ``"no"``, or ``"off"``). The trust guard is
-the self-hosted Langfuse topology (precondition #2), not
-the env var default. Hashes of each live in the signed receipt
-regardless of whether the full text appears on the span.
+Off-host export is fail-closed. Every OTLP exporter (this
+module's ``configure_otel`` and the replay Langfuse exporter) validates
+the *effective* destination through ``enforce_offhost_content_policy``.
+When that destination is not loopback and either attribute is stamped,
+startup raises ``MisconfiguredEnvironmentError`` unless
+``SAMANTHA_ALLOW_OFFHOST_CONTENT`` is set to an explicit truthy token
+(``1`` / ``true`` / ``yes`` / ``on``). The opt-in is logged as a WARNING
+at every startup. With both stamps disabled, an off-host destination
+starts without the opt-in. Rationale and scope:
+``docs/compliance/2026-10-03-offhost-content-export-opt-in.md``.
 
 Decision-path purity
 ====================
@@ -80,11 +85,15 @@ Langfuse-native field overrides (NOT part of the dedupe — separate surface):
 
 from __future__ import annotations
 
+import base64
+import ipaddress
 import json
 import logging
 import os
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import urlparse
 
 if TYPE_CHECKING:
     from samantha_server.observability.trace_context import TraceContext
@@ -100,9 +109,12 @@ from opentelemetry.sdk.trace.export import (
 )
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import Span, StatusCode, Tracer
+from opentelemetry.util.re import parse_env_headers
 from opentelemetry.util.types import AttributeValue
 
+from samantha_server.errors import MisconfiguredEnvironmentError
 from samantha_server.llm.client import ChatMessage, LLMClient, LLMResponse
+from samantha_server.llm.model_profiles import resolve_max_tokens
 from samantha_server.observability.counters import CounterRegistry
 
 _log = logging.getLogger(__name__)
@@ -133,7 +145,8 @@ _SAMANTHA_ATTRS: Final[frozenset[str]] = frozenset(
 
 # Child-span ``gen_ai.*`` attributes — populated around each
 # ``LLMClient.complete()`` call.
-# ``gen_ai.completion`` is unconditionally allowed (lab-host topology).
+# ``gen_ai.completion`` is stamped by default; suppress with
+# SAMANTHA_STAMP_COMPLETION=0/false/no/off.
 # ``gen_ai.prompt`` is stamped by default; suppress with
 # SAMANTHA_STAMP_PROMPT=0/false/no/off.
 _GEN_AI_ATTRS: Final[frozenset[str]] = frozenset(
@@ -201,20 +214,28 @@ PARENT_SPAN_NAME: Final[str] = "samantha_server.event"
 LLM_CHILD_SPAN_NAME: Final[str] = "samantha_server.llm_call"
 
 # Env-var that controls `gen_ai.prompt`
-# stamping on LLM child spans. Default is ON (Langfuse is inside the trust
-# boundary); stamping is suppressed only when explicitly set to a falsy value.
-# Values are normalized via strip + lower so operator typos (`"NO "`, `" 0"`,
-# `"False\n"`) don't silently fail-open. Exported so replay.py can use the
-# same constant name on the CLI side rather than open-coding the string.
+# stamping on LLM child spans. Default is ON; stamping is suppressed only when
+# explicitly set to a falsy value.
+# `gen_ai.completion` (SAMANTHA_STAMP_COMPLETION). Values are normalized via
+# strip + lower so operator typos (`"NO "`, `" 0"`, `"False\n"`) don't silently
+# fail-open. Exported so replay.py can use the same constant name on the CLI
+# side rather than open-coding the string.
 STAMP_PROMPT_ENV: Final[str] = "SAMANTHA_STAMP_PROMPT"
+STAMP_COMPLETION_ENV: Final[str] = "SAMANTHA_STAMP_COMPLETION"
 _STAMP_PROMPT_FALSY: Final[frozenset[str]] = frozenset({"0", "false", "no", "off"})
 # Used only by _warn_if_stamp_prompt_misconfigured to distinguish recognized-truthy
-# values from genuinely unrecognized tokens. Does NOT rewire _stamp_prompt_enabled().
-_STAMP_PROMPT_TRUTHY_HINT: Final[frozenset[str]] = frozenset({"1", "true", "yes"})
+# values from genuinely unrecognized tokens. Does NOT rewire the stamp switches.
+_STAMP_PROMPT_TRUTHY_HINT: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
+
+# Fail-closed opt-in for sending prompt/completion text to a non-loopback
+# OTLP destination. Unlike the stamp switches this is default-OFF: only an
+# explicit truthy token counts, so a typo can never open the gate.
+ALLOW_OFFHOST_CONTENT_ENV: Final[str] = "SAMANTHA_ALLOW_OFFHOST_CONTENT"
+_ALLOW_OFFHOST_TRUTHY: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
 
 
-def _stamp_prompt_enabled() -> bool:
-    """Return True unless SAMANTHA_STAMP_PROMPT is set to an explicit falsy value.
+def _stamp_enabled(env_name: str) -> bool:
+    """Return True unless *env_name* is set to an explicit falsy value.
 
     Default-on: an unset (or empty/whitespace) env var enables stamping.
     Disable by setting to ``0`` / ``false`` / ``no`` / ``off`` (whitespace-
@@ -223,18 +244,33 @@ def _stamp_prompt_enabled() -> bool:
     works correctly and so a CLI invocation that sets the env after import
     is honored.
     """
-    return os.environ.get(STAMP_PROMPT_ENV, "").strip().lower() not in _STAMP_PROMPT_FALSY
+    return os.environ.get(env_name, "").strip().lower() not in _STAMP_PROMPT_FALSY
+
+
+def _stamp_prompt_enabled() -> bool:
+    """Return True unless SAMANTHA_STAMP_PROMPT is set to an explicit falsy value."""
+    return _stamp_enabled(STAMP_PROMPT_ENV)
+
+
+def _stamp_completion_enabled() -> bool:
+    """Return True unless SAMANTHA_STAMP_COMPLETION is set to an explicit falsy value."""
+    return _stamp_enabled(STAMP_COMPLETION_ENV)
+
+
+def _allow_offhost_content() -> bool:
+    """Return True only when SAMANTHA_ALLOW_OFFHOST_CONTENT is an explicit truthy token."""
+    return os.environ.get(ALLOW_OFFHOST_CONTENT_ENV, "").strip().lower() in _ALLOW_OFFHOST_TRUTHY
 
 
 def _warn_if_stamp_prompt_misconfigured() -> None:
-    """Emit a WARNING if SAMANTHA_STAMP_PROMPT is set to an unrecognized value.
+    """Emit a WARNING for each stamp switch set to an unrecognized value.
 
-    Called once at startup from ``configure_otel()``. NOT called per-LLM-call
-    (``_stamp_prompt_enabled()`` is per-call; this helper is startup-only to
-    avoid log spam).
+    Covers SAMANTHA_STAMP_PROMPT and SAMANTHA_STAMP_COMPLETION. Called once at
+    startup from ``configure_otel()``. NOT called per-LLM-call (the stamp
+    switches are read per-call; this helper is startup-only to avoid log spam).
 
     Under default-on semantics, an unrecognized value (e.g. ``disabled``,
-    ``flase``, ``none``) silently fails open to PHI stamping. This warning
+    ``flase``, ``none``) silently fails open to stamping. This warning
     surfaces the misconfiguration so an operator who fat-fingered the disable
     token gets immediate feedback at startup rather than discovering the leak
     in a Langfuse trace later.
@@ -242,15 +278,21 @@ def _warn_if_stamp_prompt_misconfigured() -> None:
     Warning text names the offending config token (never query content — the
     value is an operator-supplied config string, not PHI).
     """
-    raw = os.environ.get(STAMP_PROMPT_ENV, "").strip().lower()
-    if not raw or raw in _STAMP_PROMPT_FALSY or raw in _STAMP_PROMPT_TRUTHY_HINT:
-        return
-    _log.warning(
-        "SAMANTHA_STAMP_PROMPT=%r is not a recognized value. "
-        "Accepted opt-out tokens: 0 / false / no / off. "
-        "Prompt stamping remains ON; gen_ai.prompt will be sent to Langfuse.",
-        raw,
-    )
+    for env_name, attribute in (
+        (STAMP_PROMPT_ENV, "gen_ai.prompt"),
+        (STAMP_COMPLETION_ENV, "gen_ai.completion"),
+    ):
+        raw = os.environ.get(env_name, "").strip().lower()
+        if not raw or raw in _STAMP_PROMPT_FALSY or raw in _STAMP_PROMPT_TRUTHY_HINT:
+            continue
+        _log.warning(
+            "%s=%r is not a recognized value. "
+            "Accepted opt-out tokens: 0 / false / no / off. "
+            "Stamping remains ON; %s will be sent to Langfuse.",
+            env_name,
+            raw,
+            attribute,
+        )
 
 
 # Canonical values for ``samantha.environment``. Dashboards and the drift
@@ -288,6 +330,41 @@ def set_span_attribute(span: Span, name: str, value: AttributeValue) -> None:
             "assessment in the same PR."
         )
     span.set_attribute(name, value)
+
+
+# ---------------------------------------------------------------------------
+# Type-only exception recording
+# ---------------------------------------------------------------------------
+
+
+def add_exception_type_event(span: Span, exc: BaseException) -> None:
+    """Add an ``exception`` span event carrying only ``exception.type``.
+
+    Replaces ``span.record_exception``, which serialises ``str(exc)`` and the
+    stack trace. Exception messages can carry credentials or paths, so only
+    the type name leaves the process.
+    """
+    span.add_event("exception", {"exception.type": type(exc).__name__})
+
+
+@contextmanager
+def start_type_only_span(tracer: Tracer, name: str) -> Iterator[Span]:
+    """Start a current span that records escaping exceptions by type name only.
+
+    Turns off OTel's automatic ``record_exception`` / ``set_status_on_exception``
+    (both serialise the message) and, on any escaping ``BaseException``, sets
+    ``StatusCode.ERROR`` with the type name, adds the type-only event, and
+    re-raises.
+    """
+    with tracer.start_as_current_span(
+        name, record_exception=False, set_status_on_exception=False
+    ) as span:
+        try:
+            yield span
+        except BaseException as exc:
+            span.set_status(StatusCode.ERROR, type(exc).__name__)
+            add_exception_type_event(span, exc)
+            raise
 
 
 # ---------------------------------------------------------------------------
@@ -362,9 +439,9 @@ def _summarize_exception(exc: BaseException) -> str:
 
     Avoids ``exc_info=True`` on log calls because the exception chain
     surfaced by the OTLP exporter (via ``requests``) can carry the
-    outbound ``Authorization`` header from a ``PreparedRequest`` —
-    Step 9 will inject ``OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic
-    <encoded_keys>``, and a tracebacked log line at that point would
+    outbound ``Authorization`` header from a ``PreparedRequest`` (the
+    Langfuse Basic-auth credential is handed to the exporter in memory,
+    see ``langfuse_otlp_headers``), and a tracebacked log line would
     leak the credential.
     """
     return f"{type(exc).__name__}: {exc}"
@@ -431,12 +508,20 @@ def _configure_tracer_provider(
     counters: CounterRegistry,
     *,
     test_exporter: InMemorySpanExporter | None = None,
+    traces_endpoint: str | None = None,
+    otlp_headers: dict[str, str] | None = None,
 ) -> tuple[TracerProvider, InMemorySpanExporter | None]:
     """Construct a TracerProvider and return ``(provider, in_memory_exporter)``.
 
     Private helper for ``configure_otel``. Not exported — production
     deployment uses ``configure_otel`` exclusively, which adds the
     reuse-existing-provider semantics needed for test isolation.
+
+    *traces_endpoint* is the already-resolved, already-policy-checked OTLP
+    traces destination. ``None`` builds no OTLP exporter.
+
+    *otlp_headers* is the in-memory header dict from ``langfuse_otlp_headers``
+. ``None`` leaves the exporter on its env-var header behaviour.
     """
     resource = Resource.create({"service.name": "samantha_server"})
     provider = TracerProvider(resource=resource)
@@ -447,70 +532,158 @@ def _configure_tracer_provider(
         )
         return provider, test_exporter
 
-    endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
-    if endpoint:
+    if traces_endpoint is not None:
         # Lazy import: keeps the OTLP HTTP exporter (and its requests
         # dependency stack) off the import path of every test that
         # touches observability.
-        #
-        # OTLPSpanExporter() with no args reads OTEL_EXPORTER_OTLP_HEADERS
-        # at construction time. Step 9 writes that env var inside
-        # build_app_state() *before* this call runs — the ordering is
-        # load-bearing for credential injection. When Step 9 lands,
-        # consider passing headers= explicitly so the dependency is
-        # visible at the call site.
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 
-        # PR207 review #4: warn when the OTLP endpoint is off-localhost.
-        # The G8 PHI ban on `gen_ai.completion` was lifted for the
-        # lab-host topology (local LLM + self-hosted Langfuse on the same
-        # host). Exporting to a remote endpoint sends LLM completion text
-        # (potentially derived from PHI-bearing context) over the network.
-        # Log-only — this PR does not fail-closed, but the warning forces
-        # an operator-visible reminder that the topology assumption may
-        # not hold.
-        if not _endpoint_is_localhost(endpoint):
-            _log.warning(
-                "OTEL_EXPORTER_OTLP_ENDPOINT=%r is not localhost; "
-                "allows gen_ai.completion on spans under the lab-host "
-                "topology (local LLM + self-hosted Langfuse). Sending "
-                "completions to a remote endpoint exports text derived "
-                "from PHI-bearing context. Verify the receiving Langfuse "
-                "is operator-controlled before relying on this in production.",
-                endpoint,
-            )
-
+        # The endpoint was validated by ``configure_otel`` and is
+        # handed to the exporter explicitly, so the checked and the used
+        # destination cannot diverge. The Langfuse credential is passed
+        # as ``headers=`` rather than written to ``os.environ``, so child
+        # processes never inherit it.
         provider.add_span_processor(
-            BatchSpanProcessor(_CountingSpanExporter(OTLPSpanExporter(), counters))
+            BatchSpanProcessor(
+                _CountingSpanExporter(
+                    OTLPSpanExporter(endpoint=traces_endpoint, headers=otlp_headers), counters
+                )
+            )
         )
 
     return provider, None
 
 
-def _endpoint_is_localhost(endpoint: str) -> bool:
-    """Return True iff ``endpoint`` resolves to a loopback / local host.
+_TRACES_PATH: Final[str] = "v1/traces"
 
-    Conservative scheme/host parse — flags only the trivially-local set
-    (localhost, 127.0.0.0/8, ::1, unix sockets) as safe. Any other host
-    (IP literal in a non-loopback range, DNS name, etc.) is treated as
-    remote so the PHI-export warning fires.
 
-    PR207 review #4. Operator-facing diagnostic only — not a security
-    boundary.
+def _effective_traces_endpoint() -> tuple[str, str] | None:
+    """Return ``(endpoint, source_env_name)`` the OTLP trace exporter will use.
+
+    Mirrors the installed exporter's resolution: ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT``
+    (used verbatim) wins over ``OTEL_EXPORTER_OTLP_ENDPOINT`` (traces path
+    appended). A whitespace-only value counts as unset. Returns ``None`` when
+    neither resolves, meaning no OTLP exporter is built.
     """
-    from urllib.parse import urlparse
+    traces = os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "").strip()
+    if traces:
+        return traces, "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
+    generic = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
+    if not generic:
+        return None
+    separator = "" if generic.endswith("/") else "/"
+    return f"{generic}{separator}{_TRACES_PATH}", "OTEL_EXPORTER_OTLP_ENDPOINT"
 
+
+# Opts the OTLP ingest into Langfuse v4's observation-centric path.
+# Shared by the server exporter and the replay Langfuse exporter.
+LANGFUSE_INGESTION_VERSION_HEADER: dict[str, str] = {"x-langfuse-ingestion-version": "4"}
+
+
+def langfuse_otlp_headers() -> dict[str, str] | None:
+    """Return the OTLP headers carrying Langfuse Basic auth, or ``None`` when disabled.
+
+    The credential is built in memory for
+    ``OTLPSpanExporter(headers=...)`` and never written to ``os.environ``.
+    The installed exporter treats an explicit ``headers=`` as a replacement
+    for the env headers, so the operator's non-Authorization pairs are merged
+    in; an env ``Authorization`` pair is dropped (case-insensitively) in favour
+    of the Langfuse one, as is an env ``x-langfuse-ingestion-version`` pair
+    (Langfuse's value wins). The env source mirrors the exporter's precedence:
+    ``OTEL_EXPORTER_OTLP_TRACES_HEADERS``, else ``OTEL_EXPORTER_OTLP_HEADERS``.
+
+    G18: the errors name the missing variable and never echo a key value.
+    """
+    import samantha_server.config as cfg
+
+    if not cfg.LANGFUSE_ENABLED:
+        return None
+
+    if not cfg.LANGFUSE_PUBLIC_KEY:
+        raise MisconfiguredEnvironmentError(
+            "LANGFUSE_ENABLED=true requires a non-empty LANGFUSE_PUBLIC_KEY."
+        )
+    if not cfg.LANGFUSE_SECRET_KEY:
+        raise MisconfiguredEnvironmentError(
+            "LANGFUSE_ENABLED=true requires a non-empty LANGFUSE_SECRET_KEY."
+        )
+
+    creds = f"{cfg.LANGFUSE_PUBLIC_KEY}:{cfg.LANGFUSE_SECRET_KEY}"
+    encoded = base64.b64encode(creds.encode("utf-8")).decode("ascii")
+    env_headers = os.environ.get(
+        "OTEL_EXPORTER_OTLP_TRACES_HEADERS", os.environ.get("OTEL_EXPORTER_OTLP_HEADERS", "")
+    )
+    preserved = {
+        name: value
+        for name, value in parse_env_headers(env_headers, liberal=True).items()
+        if name.lower() not in ("authorization", *LANGFUSE_INGESTION_VERSION_HEADER)
+    }
+    return {**preserved, **LANGFUSE_INGESTION_VERSION_HEADER, "Authorization": f"Basic {encoded}"}
+
+
+def enforce_offhost_content_policy(endpoint: str, *, source: str) -> None:
+    """Fail closed when prompt/completion text would leave the host.
+
+    Shared by every OTLP exporter (``configure_otel`` and the replay Langfuse
+    exporter). *endpoint* is the destination the exporter will actually use;
+    *source* names where it came from, for the message only.
+
+    - Loopback destination: no-op.
+    - Off-host with neither ``gen_ai.prompt`` nor ``gen_ai.completion``
+      stamped: nothing sensitive leaves, so startup proceeds.
+    - Off-host with stamping on: requires ``SAMANTHA_ALLOW_OFFHOST_CONTENT``
+      (explicit truthy token). Opted in logs a WARNING every startup; not
+      opted in raises ``MisconfiguredEnvironmentError``.
+
+    The error never echoes *endpoint* (URLs can carry userinfo; G18).
+    """
+    if _endpoint_is_localhost(endpoint):
+        return
+    stamped = [
+        attribute
+        for attribute, enabled in (
+            ("gen_ai.prompt", _stamp_prompt_enabled()),
+            ("gen_ai.completion", _stamp_completion_enabled()),
+        )
+        if enabled
+    ]
+    if not stamped:
+        return
+    leaving = " and ".join(stamped)
+    if _allow_offhost_content():
+        _log.warning(
+            "%s is set: %s will be exported to a non-loopback OTLP endpoint (from %s). "
+            "Only appropriate for synthetic data inside an operator-controlled network.",
+            ALLOW_OFFHOST_CONTENT_ENV,
+            leaving,
+            source,
+        )
+        return
+    raise MisconfiguredEnvironmentError(
+        f"{source} points at a non-loopback host and {leaving} would be exported "
+        f"there. Set {ALLOW_OFFHOST_CONTENT_ENV}=1 to allow this (synthetic data "
+        f"only), or disable stamping with {STAMP_PROMPT_ENV}=0 and "
+        f"{STAMP_COMPLETION_ENV}=0. (Raw endpoint omitted per G18 no-leak.)"
+    )
+
+
+def _endpoint_is_localhost(endpoint: str) -> bool:
+    """Return True iff ``endpoint`` has a loopback host.
+
+    Security boundary: gates whether prompt/completion text may
+    leave the host. Fails closed: only ``localhost`` or an IP literal for
+    which ``ipaddress`` reports loopback (127.0.0.0/8, ``::1``) is local.
+    A DNS name that merely starts with ``127.``, a schemeless value such as
+    ``host:4318`` (no parseable hostname), a ``unix:`` URL (OTLP HTTP cannot
+    use unix sockets), and anything unparseable are all treated as remote.
+    """
     try:
-        parsed = urlparse(endpoint)
+        host = (urlparse(endpoint).hostname or "").lower()
+        if host == "localhost":
+            return True
+        return ipaddress.ip_address(host).is_loopback
     except (ValueError, TypeError):
         return False
-    host = (parsed.hostname or "").lower()
-    if not host:
-        # Schemes like ``unix://`` have no hostname and are local by definition.
-        return parsed.scheme in {"unix", ""}
-    if host in {"localhost", "::1"}:
-        return True
-    return host.startswith("127.")
 
 
 def configure_otel(
@@ -540,6 +713,9 @@ def configure_otel(
     Production deployment runs ``configure_otel`` exactly once via the
     lifespan; the reuse branch is dormant in that path.
 
+    The off-host content policy is enforced up front, before either
+    branch, so reusing an installed provider cannot bypass it.
+
     The ``test_exporter`` parameter forces the in-memory exporter to
     be wired in regardless of whether a TracerProvider is already
     installed. In the already-installed case, a fresh
@@ -548,6 +724,18 @@ def configure_otel(
     other-test provider's processors.
     """
     _warn_if_stamp_prompt_misconfigured()
+
+    # Validated on every path (fail-fast on a missing Langfuse key),
+    # whether or not an endpoint resolves. A test_exporter wires an in-memory
+    # sink, which needs no credential.
+    otlp_headers = None if test_exporter is not None else langfuse_otlp_headers()
+
+    # The off-host policy runs on every path (fresh build and both
+    # reuse branches), exactly once per call, whenever an OTLP endpoint
+    # resolves. A test_exporter wires an in-memory sink, not an OTLP exporter.
+    resolved = None if test_exporter is not None else _effective_traces_endpoint()
+    if resolved is not None:
+        enforce_offhost_content_policy(resolved[0], source=resolved[1])
 
     existing = trace.get_tracer_provider()
 
@@ -560,7 +748,12 @@ def configure_otel(
     if test_exporter is None and isinstance(existing, TracerProvider):
         return trace.get_tracer(_TRACER_NAME), existing, None
 
-    provider, in_memory = _configure_tracer_provider(counters, test_exporter=test_exporter)
+    provider, in_memory = _configure_tracer_provider(
+        counters,
+        test_exporter=test_exporter,
+        traces_endpoint=None if resolved is None else resolved[0],
+        otlp_headers=otlp_headers,
+    )
     trace.set_tracer_provider(provider)
     tracer = trace.get_tracer(_TRACER_NAME)
     return tracer, provider, in_memory
@@ -586,22 +779,25 @@ def llm_complete_with_span(
     child; without that context, the span is a root, which is the
     correct fallback shape (no orphan-vs-root ambiguity to resolve).
 
-    ``gen_ai.completion`` is stamped unconditionally on the success
-    path. ``gen_ai.prompt`` is stamped by default; suppressed only
-    when ``SAMANTHA_STAMP_PROMPT`` is explicitly ``"0"``, ``"false"``,
-    ``"no"``, or ``"off"``. The prompt stamp happens BEFORE
+    ``gen_ai.completion`` is stamped on the success path unless
+    ``SAMANTHA_STAMP_COMPLETION`` is falsy. ``gen_ai.prompt``
+    is stamped by default; suppressed only when ``SAMANTHA_STAMP_PROMPT`` is
+    explicitly ``"0"``, ``"false"``, ``"no"``, or ``"off"``. The prompt stamp happens BEFORE
     ``llm_client.complete()`` so error /
     timeout paths still carry input in the span — without this, a hung
     pre-send call leaves Langfuse with no input recorded
     and the diagnosis stays ambiguous.
 
     Error contract: when ``llm_client.complete()`` raises, the span is
-    marked ``StatusCode.ERROR`` and the exception is recorded as a span
-    event before re-raising. Existing ``LLMClientError`` handlers at
+    marked ``StatusCode.ERROR`` with the exception type name and a type-only
+    ``exception`` event (never the message or stack trace) before
+    re-raising. Existing ``LLMClientError`` handlers at
     the call sites still fire — wrapping does not swallow the error.
 
     The helper passes ``effective_temp`` / ``effective_max`` (the
-    config-resolved values) into ``complete()`` so the span attribute
+    values resolved from config and profile; ``max_tokens`` falls back to
+    the served model's profile before ``cfg.LLM_MAX_TOKENS``) into
+    ``complete()`` so the span attribute
     matches what the model actually saw — without this, a future client
     whose ``None``-default diverges from ``cfg.LLM_TEMPERATURE`` would
     make the span lie.
@@ -615,41 +811,36 @@ def llm_complete_with_span(
     import samantha_server.config as cfg
 
     effective_temp = cfg.LLM_TEMPERATURE if temperature is None else temperature
-    effective_max = cfg.LLM_MAX_TOKENS if max_tokens is None else max_tokens
+    effective_max = resolve_max_tokens(cfg.LLM_MODEL_NAME, max_tokens)
 
     tracer = trace.get_tracer(_TRACER_NAME)
-    with tracer.start_as_current_span(LLM_CHILD_SPAN_NAME) as span:
+    with start_type_only_span(tracer, LLM_CHILD_SPAN_NAME) as span:
         set_span_attribute(span, "gen_ai.system", cfg.LLM_PROVIDER)
         set_span_attribute(span, "gen_ai.request.model", cfg.LLM_MODEL_NAME)
         set_span_attribute(span, "gen_ai.request.temperature", effective_temp)
         set_span_attribute(span, "gen_ai.request.max_tokens", effective_max)
 
-        # Stamp prompt BEFORE the try-block so error / timeout paths still
+        # Stamp prompt BEFORE the LLM call so error / timeout paths still
         # capture input. See docstring for the diagnostic rationale.
         # Ordering note: if a future allowlist edit ever removed
         # "gen_ai.prompt" from _ALLOWED_ATTRIBUTES, this call would raise
         # ValueError BEFORE llm_client.complete() runs — silently skipping
-        # the LLM invocation. The except below catches `Exception` but only
-        # over the try-block; this stamp is outside it. Keep the attribute
-        # allowlisted, or wrap this call if you remove it.
+        # the LLM invocation. Keep the attribute allowlisted, or wrap this
+        # call if you remove it.
         if _stamp_prompt_enabled():
             set_span_attribute(span, "gen_ai.prompt", prompt)
 
-        try:
-            response = llm_client.complete(
-                prompt,
-                temperature=effective_temp,
-                max_tokens=effective_max,
-            )
-        except Exception as exc:
-            span.set_status(StatusCode.ERROR, type(exc).__name__)
-            span.record_exception(exc)
-            raise
+        response = llm_client.complete(
+            prompt,
+            temperature=effective_temp,
+            max_tokens=effective_max,
+        )
 
         set_span_attribute(span, "gen_ai.response.model", response.model_id)
         set_span_attribute(span, "gen_ai.usage.input_tokens", response.input_tokens)
         set_span_attribute(span, "gen_ai.usage.output_tokens", response.output_tokens)
-        set_span_attribute(span, "gen_ai.completion", response.text)
+        if _stamp_completion_enabled():
+            set_span_attribute(span, "gen_ai.completion", response.text)
 
         _stamp_finish_reason_attrs(span, response)
 
@@ -670,47 +861,44 @@ def llm_complete_json_with_span(
     Mirrors ``llm_complete_with_span`` for the JSON output path.
     The span shape is identical — same attribute set, same error handling.
     ``gen_ai.completion`` is stamped on the success path only (the
-    stamp call sits after the ``try/except``; a raised call propagates
-    without setting it). ``gen_ai.prompt`` is stamped as
-    ``json.dumps(messages)`` BEFORE the ``try/except`` by default, so
+    stamp call sits after the ``complete_json()`` call; a raised call propagates
+    without setting it), unless ``SAMANTHA_STAMP_COMPLETION`` is falsy.
+    ``gen_ai.prompt`` is stamped as
+    ``json.dumps(messages)`` BEFORE the LLM call by default, so
     error / timeout paths still carry input on the span. Suppress with
     ``SAMANTHA_STAMP_PROMPT=0/false/no/off``.
     """
     import samantha_server.config as cfg
 
     effective_temp = cfg.LLM_TEMPERATURE if temperature is None else temperature
-    effective_max = cfg.LLM_MAX_TOKENS if max_tokens is None else max_tokens
+    effective_max = resolve_max_tokens(cfg.LLM_MODEL_NAME, max_tokens)
 
     tracer = trace.get_tracer(_TRACER_NAME)
-    with tracer.start_as_current_span(LLM_CHILD_SPAN_NAME) as span:
+    with start_type_only_span(tracer, LLM_CHILD_SPAN_NAME) as span:
         set_span_attribute(span, "gen_ai.system", cfg.LLM_PROVIDER)
         set_span_attribute(span, "gen_ai.request.model", cfg.LLM_MODEL_NAME)
         set_span_attribute(span, "gen_ai.request.temperature", effective_temp)
         set_span_attribute(span, "gen_ai.request.max_tokens", effective_max)
 
-        # Stamp prompt BEFORE the try-block so error / timeout paths still
+        # Stamp prompt BEFORE the LLM call so error / timeout paths still
         # capture input. Mirrors the text-endpoint fix; see
         # llm_complete_with_span for rationale.
         if _stamp_prompt_enabled():
             set_span_attribute(span, "gen_ai.prompt", json.dumps(messages))
 
-        try:
-            response = llm_client.complete_json(
-                messages,
-                schema=schema,
-                schema_name=schema_name,
-                temperature=effective_temp,
-                max_tokens=effective_max,
-            )
-        except Exception as exc:
-            span.set_status(StatusCode.ERROR, type(exc).__name__)
-            span.record_exception(exc)
-            raise
+        response = llm_client.complete_json(
+            messages,
+            schema=schema,
+            schema_name=schema_name,
+            temperature=effective_temp,
+            max_tokens=effective_max,
+        )
 
         set_span_attribute(span, "gen_ai.response.model", response.model_id)
         set_span_attribute(span, "gen_ai.usage.input_tokens", response.input_tokens)
         set_span_attribute(span, "gen_ai.usage.output_tokens", response.output_tokens)
-        set_span_attribute(span, "gen_ai.completion", response.text)
+        if _stamp_completion_enabled():
+            set_span_attribute(span, "gen_ai.completion", response.text)
 
         _stamp_finish_reason_attrs(span, response)
 
@@ -840,11 +1028,15 @@ __all__ = [
     "ENVIRONMENT_REPLAY",
     "LLM_CHILD_SPAN_NAME",
     "PARENT_SPAN_NAME",
+    "add_exception_type_event",
     "configure_otel",
+    "enforce_offhost_content_policy",
     "extract_finish_reasons",
+    "langfuse_otlp_headers",
     "llm_complete_json_with_span",
     "llm_complete_with_span",
     "make_counting_exporter",
     "set_span_attribute",
     "stamp_trace_attributes",
+    "start_type_only_span",
 ]

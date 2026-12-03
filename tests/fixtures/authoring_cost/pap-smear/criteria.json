@@ -1,0 +1,15 @@
+{
+  "fields": [
+    "specimen_type"
+  ],
+  "questions": {
+    "PS-001.q1": {
+      "instructions": "Is specimen_type one of: body_fluid, bone_marrow_aspirate, brushing, cell_block, cytology, cytospin, direct_smear, fine_needle_aspiration, fna, pap_smear, surepath, swab, thinprep, touch_prep, washing (case-insensitive, ignoring surrounding whitespace)? If specimen_type is absent, answer No.",
+      "criteria": {
+        "true": "specimen_type, after trimming surrounding whitespace and ignoring case, exactly equals one of the listed values. Case and padding never matter: PAP_SMEAR, Pap_smear with trailing spaces, and SWAB are all Yes.",
+        "false": "specimen_type is absent, or is not exactly one listed value: a space where the list has an underscore (pap smear), a prefix, or an extra suffix (pap, pap_smear_slide, pap_smear_thinprep) all mean No."
+      }
+    }
+  },
+  "combine": "PS-001.q1"
+}

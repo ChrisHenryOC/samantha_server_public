@@ -18,7 +18,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from samantha_server.llm.client import FinishReason
 from samantha_server.models.context import Event, Order, SpecimenContext
+from tests.llm.query_response_helpers import free_answer_json, order_row
+
+# A free_answer may only name orders in the request, so the default
+# request carries the two orders that _VALID_JSON names.
+_ORDERS = [order_row(order_id) for order_id in ("ORD-001", "ORD-002")]
 
 
 def _make_ctx(
@@ -26,7 +32,7 @@ def _make_ctx(
     event_data: dict[str, Any] | None = None,
 ) -> SpecimenContext:
     if event_data is None:
-        event_data = {"query": "Which orders are ready for grossing?"}
+        event_data = {"query": "Which orders are ready for grossing?", "orders": _ORDERS}
     return SpecimenContext(
         order=Order(
             order_id="TEST-001",
@@ -52,7 +58,13 @@ def _make_ctx(
 _STUB_LATENCY_US = 1000
 
 
-def _make_json_llm_client(json_text: str, model_id: str = "test-model") -> MagicMock:
+def _make_json_llm_client(
+    json_text: str,
+    model_id: str = "test-model",
+    *,
+    finish_reason: FinishReason | None = None,
+    grammar_enforced: bool | None = None,
+) -> MagicMock:
     """Return a mock LLMClient whose complete_json() returns json_text."""
     from samantha_server.llm.client import LLMResponse
 
@@ -64,6 +76,8 @@ def _make_json_llm_client(json_text: str, model_id: str = "test-model") -> Magic
         output_tokens=5,
         model_id=model_id,
         latency_us=_STUB_LATENCY_US,
+        finish_reason=finish_reason,
+        grammar_enforced=grammar_enforced,
     )
     return mock
 
@@ -84,23 +98,9 @@ def _make_free_text_llm_client(text: str = "Canned.", model_id: str = "test-mode
     return mock
 
 
-_VALID_JSON = json.dumps(
-    {
-        "answer_type": "order_list",
-        "order_ids": ["ORD-001", "ORD-002"],
-        "reasoning": "Matches ACC-001.",
-        "caveats": "",
-    }
-)
+_VALID_JSON = free_answer_json("order_list", ["ORD-001", "ORD-002"], reasoning="Matches ACC-001.")
 
-_NO_ORDERS_JSON = json.dumps(
-    {
-        "answer_type": "no_orders",
-        "order_ids": [],
-        "reasoning": "No qualifying orders found.",
-        "caveats": "",
-    }
-)
+_NO_ORDERS_JSON = free_answer_json("no_orders", [], reasoning="No qualifying orders found.")
 
 
 # ---------------------------------------------------------------------------
@@ -206,9 +206,9 @@ def test_json_mode_response_text_hash_is_canonical_json(monkeypatch: pytest.Monk
     assert isinstance(trace, QueryTrace)
 
     # Canonical JSON: json.dumps(model.model_dump(), sort_keys=True, separators=(",",":"))
-    from samantha_server.llm.schemas import QueryResponseV1
+    from samantha_server.llm.schemas import QueryResponseV2
 
-    parsed = QueryResponseV1.model_validate_json(_VALID_JSON)
+    parsed = QueryResponseV2.model_validate_json(_VALID_JSON)
     canonical = json.dumps(parsed.model_dump(), sort_keys=True, separators=(",", ":"))
     expected_hash = hashlib.sha256(canonical.encode()).hexdigest()
     assert trace.response_text_hash == expected_hash
@@ -277,7 +277,7 @@ def test_json_mode_schema_violation_sets_parse_failure(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(config, "SAMANTHA_LLM_OUTPUT_MODE", "json")
 
-    bad_schema = json.dumps({"answer_type": "bogus_value", "order_ids": []})
+    bad_schema = free_answer_json("bogus_value")
     llm = _make_json_llm_client(bad_schema)
     decision = handle_clinical_query(_make_ctx(), llm, discover())
 
@@ -349,7 +349,6 @@ def test_schema_violation_outcome_is_refused_unparseable(
     the handler cannot produce a valid QueryTrace, so the receipt must reflect
     refusal rather than a success-shaped outcome.
     """
-    import json as _json
 
     from samantha_server import config
     from samantha_server.llm.handlers import handle_clinical_query
@@ -357,7 +356,7 @@ def test_schema_violation_outcome_is_refused_unparseable(
 
     monkeypatch.setattr(config, "SAMANTHA_LLM_OUTPUT_MODE", "json")
 
-    bad_schema = _json.dumps({"answer_type": "bogus_value", "order_ids": []})
+    bad_schema = free_answer_json("bogus_value")
     llm = _make_json_llm_client(bad_schema)
     decision = handle_clinical_query(_make_ctx(), llm, discover())
 

@@ -1,0 +1,260 @@
+{
+  "QR-001": {
+    "op": "list_orders",
+    "where": {
+      "state": [
+        "ACCEPTED"
+      ],
+      "state_class": null,
+      "priority": null,
+      "has_flags": null,
+      "rule_failed": null
+    }
+  },
+  "QR-002": {
+    "op": "list_orders",
+    "where": {
+      "state": [
+        "SAMPLE_PREP_PROCESSING",
+        "SAMPLE_PREP_EMBEDDING",
+        "SAMPLE_PREP_SECTIONING",
+        "SAMPLE_PREP_QC"
+      ],
+      "state_class": null,
+      "priority": null,
+      "has_flags": null,
+      "rule_failed": null
+    }
+  },
+  "QR-003": {
+    "op": "list_orders",
+    "where": {
+      "state": [
+        "HE_QC"
+      ],
+      "state_class": null,
+      "priority": null,
+      "has_flags": null,
+      "rule_failed": null
+    }
+  },
+  "QR-004": {
+    "op": "list_orders",
+    "where": {
+      "state": [
+        "PATHOLOGIST_HE_REVIEW"
+      ],
+      "state_class": null,
+      "priority": null,
+      "has_flags": null,
+      "rule_failed": null
+    }
+  },
+  "QR-005": {
+    "op": "list_orders",
+    "where": {
+      "state": [
+        "IHC_STAINING"
+      ],
+      "state_class": null,
+      "priority": null,
+      "has_flags": null,
+      "rule_failed": null
+    }
+  },
+  "QR-006": {
+    "op": "list_orders",
+    "where": {
+      "state": [
+        "MISSING_INFO_HOLD",
+        "RESULTING_HOLD"
+      ],
+      "state_class": null,
+      "priority": null,
+      "has_flags": null,
+      "rule_failed": null
+    }
+  },
+  "QR-007": {
+    "op": "list_orders",
+    "where": {
+      "state": [
+        "PATHOLOGIST_SIGNOUT"
+      ],
+      "state_class": null,
+      "priority": null,
+      "has_flags": null,
+      "rule_failed": null
+    }
+  },
+  "QR-008": {
+    "op": "list_orders",
+    "where": {
+      "state": null,
+      "state_class": "active",
+      "priority": "rush",
+      "has_flags": null,
+      "rule_failed": null
+    }
+  },
+  "QR-009": {
+    "op": "order_status",
+    "order_id": "ORD-901"
+  },
+  "QR-010": {
+    "op": "order_status",
+    "order_id": "ORD-1002"
+  },
+  "QR-011": {
+    "op": "order_status",
+    "order_id": "ORD-1101"
+  },
+  "QR-012": {
+    "op": "order_status",
+    "order_id": "ORD-1201"
+  },
+  "QR-013": {
+    "op": "order_status",
+    "order_id": "ORD-1302"
+  },
+  "QR-014": {
+    "op": "order_status",
+    "order_id": "ORD-1401"
+  },
+  "QR-015": {
+    "op": "order_status",
+    "order_id": "ORD-1501"
+  },
+  "QR-016": {
+    "op": "order_status",
+    "order_id": "ORD-1603"
+  },
+  "QR-017": {
+    "op": "order_status",
+    "order_id": "ORD-1703"
+  },
+  "QR-018": {
+    "op": "order_status",
+    "order_id": "ORD-1804"
+  },
+  "QR-019": {
+    "op": "order_status",
+    "order_id": "ORD-1905"
+  },
+  "QR-020": {
+    "op": "rank_orders",
+    "where": {
+      "state": [
+        "ACCEPTED"
+      ],
+      "state_class": null,
+      "priority": null,
+      "has_flags": null,
+      "rule_failed": null
+    },
+    "limit": null
+  },
+  "QR-021": {
+    "op": "rank_orders",
+    "where": {
+      "state": [
+        "IHC_STAINING",
+        "IHC_QC",
+        "IHC_SCORING"
+      ],
+      "state_class": null,
+      "priority": null,
+      "has_flags": null,
+      "rule_failed": null
+    },
+    "limit": null
+  },
+  "QR-022": {
+    "op": "rank_orders",
+    "where": {
+      "state": [
+        "PATHOLOGIST_SIGNOUT"
+      ],
+      "state_class": null,
+      "priority": null,
+      "has_flags": null,
+      "rule_failed": null
+    },
+    "limit": 3
+  },
+  "QR-023": {
+    "op": "list_orders",
+    "where": {
+      "state": null,
+      "state_class": null,
+      "priority": null,
+      "has_flags": null,
+      "rule_failed": "ACC-006"
+    }
+  },
+  "QR-024": {
+    "op": "list_orders",
+    "where": {
+      "state": [
+        "PATHOLOGIST_HE_REVIEW",
+        "SUGGEST_FISH_REFLEX",
+        "PATHOLOGIST_SIGNOUT"
+      ],
+      "state_class": null,
+      "priority": null,
+      "has_flags": null,
+      "rule_failed": null
+    }
+  },
+  "QR-025": {
+    "op": "list_orders",
+    "where": {
+      "state": null,
+      "state_class": null,
+      "priority": null,
+      "has_flags": true,
+      "rule_failed": null
+    }
+  },
+  "QR-026": {
+    "op": "list_orders",
+    "where": {
+      "state": [
+        "MISSING_INFO_HOLD",
+        "RESULTING_HOLD"
+      ],
+      "state_class": null,
+      "priority": null,
+      "has_flags": null,
+      "rule_failed": null
+    }
+  },
+  "QR-027": {
+    "op": "list_orders",
+    "where": {
+      "state": [
+        "FISH_SEND_OUT"
+      ],
+      "state_class": null,
+      "priority": null,
+      "has_flags": null,
+      "rule_failed": null
+    }
+  },
+  "QR-028": {
+    "op": "list_orders",
+    "where": {
+      "state": [
+        "ACCEPTED"
+      ],
+      "state_class": null,
+      "priority": null,
+      "has_flags": null,
+      "rule_failed": null
+    }
+  },
+  "QR-029": {
+    "op": "cannot_answer",
+    "reason": "data_not_in_orders"
+  }
+}

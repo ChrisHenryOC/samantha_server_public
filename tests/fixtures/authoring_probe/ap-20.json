@@ -1,0 +1,19 @@
+{
+  "fixture_id": "AP-20",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-AP20, Synthetic",
+    "age": 60,
+    "sex": "F",
+    "specimen_type": "core_needle_biopsy",
+    "anatomic_site": "right breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 24.0,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "clinical_history": "Candidate for a neoadjuvant trial, not yet enrolled and no treatment started."
+  }
+}

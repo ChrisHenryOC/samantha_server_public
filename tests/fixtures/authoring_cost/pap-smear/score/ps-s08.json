@@ -1,0 +1,19 @@
+{
+  "fixture_id": "PS-S08",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS08, Synthetic",
+    "age": 87,
+    "sex": "M",
+    "specimen_type": "body_fluid ",
+    "anatomic_site": "right breast, 2 o'clock",
+    "fixative": "formalin",
+    "fixation_time_hours": 36.0,
+    "ordered_tests": [
+      "H&E",
+      "HER2"
+    ],
+    "priority": "routine",
+    "billing_info_present": true
+  }
+}

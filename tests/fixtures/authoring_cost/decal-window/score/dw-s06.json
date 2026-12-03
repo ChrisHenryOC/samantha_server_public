@@ -1,0 +1,19 @@
+{
+  "fixture_id": "DW-S06",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-DWS06, Synthetic",
+    "age": 77,
+    "sex": "F",
+    "specimen_type": "core_biopsy",
+    "anatomic_site": "right breast, retroareolar",
+    "fixative": "formalin",
+    "fixation_time_hours": 72.0,
+    "ordered_tests": [
+      "HER2"
+    ],
+    "priority": "routine",
+    "billing_info_present": true,
+    "decalcified": true
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "fixture_id": "HC-S06",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-HCS06, Synthetic",
+    "age": 52,
+    "sex": "M",
+    "specimen_type": "core_biopsy",
+    "anatomic_site": "left axillary lymph node",
+    "fixative": "formalin",
+    "fixation_time_hours": 7.9,
+    "ordered_tests": [
+      "HER2"
+    ],
+    "priority": "rush",
+    "billing_info_present": true
+  }
+}

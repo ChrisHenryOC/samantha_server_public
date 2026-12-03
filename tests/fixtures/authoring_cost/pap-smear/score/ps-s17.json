@@ -1,0 +1,18 @@
+{
+  "fixture_id": "PS-S17",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSS17, Synthetic",
+    "age": 67,
+    "sex": "F",
+    "specimen_type": "pap_smears",
+    "anatomic_site": "left breast",
+    "fixative": "10% neutral buffered formalin",
+    "ordered_tests": [
+      "H&E",
+      "Ki-67"
+    ],
+    "priority": "rush",
+    "billing_info_present": true
+  }
+}

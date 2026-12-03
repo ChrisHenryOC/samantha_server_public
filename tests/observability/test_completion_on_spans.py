@@ -784,6 +784,28 @@ def test_s1_recognized_truthy_no_warning(
     )
 
 
+@pytest.mark.parametrize("env_name", ["SAMANTHA_STAMP_PROMPT", "SAMANTHA_STAMP_COMPLETION"])
+def test_s1_recognized_truthy_on_no_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    env_name: str,
+) -> None:
+    """S1: 'on' is a recognized truthy token on both stamp switches (no spurious warning)."""
+    import logging
+
+    from samantha_server.observability.otel import _warn_if_stamp_prompt_misconfigured
+
+    monkeypatch.setenv(env_name, "on")
+
+    with caplog.at_level(logging.WARNING, logger="samantha_server.observability.otel"):
+        _warn_if_stamp_prompt_misconfigured()
+
+    warning_messages = [r.message for r in caplog.records if r.levelno == logging.WARNING]
+    assert not warning_messages, (
+        f"S1: recognized truthy 'on' must not produce a warning; warnings={warning_messages}"
+    )
+
+
 def test_s1_unset_no_warning(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,

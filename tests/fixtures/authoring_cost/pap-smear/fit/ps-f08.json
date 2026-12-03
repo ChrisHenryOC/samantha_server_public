@@ -1,0 +1,18 @@
+{
+  "fixture_id": "PS-F08",
+  "event_type": "order_received",
+  "event_data": {
+    "patient_name": "TESTPATIENT-PSF08, Synthetic",
+    "age": 31,
+    "sex": "F",
+    "specimen_type": "surepath",
+    "anatomic_site": "right breast",
+    "fixative": "formalin",
+    "fixation_time_hours": 5.0,
+    "ordered_tests": [
+      "H&E"
+    ],
+    "priority": "routine",
+    "billing_info_present": true
+  }
+}
